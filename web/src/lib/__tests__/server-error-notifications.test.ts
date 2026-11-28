@@ -255,6 +255,29 @@ it.each([
         data: '<html><head><title>403 Forbidden</title></head><body>nginx</body></html>',
       },
     },
+    'This request was blocked by the site firewall. Please check your input and try again, or contact support.',
+  ],
+  [
+    {
+      response: {
+        status: 403,
+        data: '<!doctype html><html><head><title>Prohibit the existence of prohibited words</title></head></html>',
+      },
+    },
+    'This request was blocked by the site firewall. Please check your input and try again, or contact support.',
+  ],
+  [
+    {
+      response: {
+        status: 403,
+        data: '<!doctype html><html><head><title>网站防火墙</title></head><body><p class="t1">您登录使用的是弱密码，已被管理员拦截</p></body></html>',
+      },
+    },
+    'This password is too simple and was blocked by the site firewall. Please choose a stronger password. If it is your current password, reset it with Forgot password.',
+  ],
+  [{ response: { status: 403, data: 'Forbidden' } }, 'Operation failed'],
+  [
+    { response: { status: 502, data: '<html><title>Bad Gateway</title></html>' } },
     'Operation failed',
   ],
 ])('extracts a useful message or fallback from %j', (error, expected) => {

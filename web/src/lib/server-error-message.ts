@@ -86,13 +86,13 @@ const serverErrorMessageKeys = {
   TELEGRAM_BIND_INTERNAL_ERROR: 'Telegram binding failed. Please try again.',
 } as const
 
-// A web application firewall in front of the site (aaPanel/BT WAF) answers some
-// requests itself with an HTTP 403 HTML page instead of an API response. Its
-// weak password rule rejects a common username with a common password, mostly
-// at sign-up where the password is sent as plain text.
-const firewallWeakPasswordPage = /The password you used for login is weak/i
-const firewallBlockPage =
-  /<title>\s*(?:aaPanel|Website firewalls?)\s*<\/title>/i
+// The web console API only answers with JSON. An HTTP 403 HTML document comes
+// from a security layer in front of it (the aaPanel/BT WAF block pages, nginx
+// deny rules), whatever its title or wording. The WAF weak password rule
+// rejects a common username with a common password, mostly at sign-up where
+// the password is sent as plain text.
+const htmlDocument = /^\s*(?:<!doctype|<html[\s>])/i
+const firewallWeakPasswordPage = /\bweak\s+password\b|password[^<]{0,40}\bis\s+weak\b|弱密码/i
 const firewallWeakPasswordMessageKey =
   'This password is too simple and was blocked by the site firewall. Please choose a stronger password. If it is your current password, reset it with Forgot password.'
 const firewallBlockMessageKey =
@@ -133,12 +133,12 @@ export function getServerErrorMessageKey(value: unknown): string | null {
     if (
       isRecord(response) &&
       response.status === 403 &&
-      typeof response.data === 'string'
+      typeof response.data === 'string' &&
+      htmlDocument.test(response.data)
     ) {
-      if (firewallWeakPasswordPage.test(response.data)) {
-        return firewallWeakPasswordMessageKey
-      }
-      if (firewallBlockPage.test(response.data)) return firewallBlockMessageKey
+      return firewallWeakPasswordPage.test(response.data)
+        ? firewallWeakPasswordMessageKey
+        : firewallBlockMessageKey
     }
     if (source[safeServerErrorMessage]) break
   }
