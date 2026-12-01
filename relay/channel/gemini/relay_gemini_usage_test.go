@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -751,6 +752,68 @@ func TestGeminiHandlersCountGroundingQueries(t *testing.T) {
 				}
 			}
 			assert.Equal(t, tt.want, counts)
+		})
+	}
+}
+
+func TestGeminiHandlersSettleReturnedImageCount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 300
+	t.Cleanup(func() {
+		constant.StreamingTimeout = oldStreamingTimeout
+	})
+
+	image := func(thought bool) dto.GeminiPart {
+		return dto.GeminiPart{Thought: thought, InlineData: &dto.GeminiInlineData{MimeType: "image/jpeg", Data: "AAAA"}}
+	}
+	twoCandidates := dto.GeminiChatResponse{
+		Candidates: []dto.GeminiChatCandidate{
+			{Content: dto.GeminiChatContent{Role: "model", Parts: []dto.GeminiPart{image(true), image(false)}}},
+			{Content: dto.GeminiChatContent{Role: "model", Parts: []dto.GeminiPart{{Text: "caption"}, image(false)}}},
+		},
+		UsageMetadata: dto.GeminiUsageMetadata{PromptTokenCount: 15, CandidatesTokenCount: 2240, TotalTokenCount: 2255},
+	}
+	textOnly := dto.GeminiChatResponse{
+		Candidates:    []dto.GeminiChatCandidate{{Content: dto.GeminiChatContent{Role: "model", Parts: []dto.GeminiPart{{Text: "no image"}}}}},
+		UsageMetadata: dto.GeminiUsageMetadata{PromptTokenCount: 15, CandidatesTokenCount: 3, TotalTokenCount: 18},
+	}
+
+	cases := []struct {
+		name        string
+		stream      bool
+		perImage    bool
+		response    dto.GeminiChatResponse
+		wantBilling *int
+	}{
+		{name: "non-stream bills every delivered image", perImage: true, response: twoCandidates, wantBilling: new(2)},
+		{name: "stream bills every delivered image", stream: true, perImage: true, response: twoCandidates, wantBilling: new(2)},
+		{name: "no image keeps reserved quantity", perImage: true, response: textOnly},
+		{name: "token priced model is untouched", response: twoCandidates},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3-pro-image:generateContent", nil)
+			info := &relaycommon.RelayInfo{
+				OriginModelName: "gemini-3-pro-image",
+				ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: "gemini-3-pro-image"},
+			}
+			if tc.perImage {
+				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{EstimatedImageCount: new(1)}
+			}
+			body, err := common.Marshal(tc.response)
+			require.NoError(t, err)
+
+			var apiErr *types.NewAPIError
+			if tc.stream {
+				resp := &http.Response{Body: io.NopCloser(bytes.NewReader([]byte("data: " + string(body) + "\ndata: [DONE]\n")))}
+				_, apiErr = geminiStreamHandler(c, info, resp, func(_ string, _ *dto.GeminiChatResponse) bool { return true })
+			} else {
+				_, apiErr = GeminiTextGenerationHandler(c, info, &http.Response{Body: io.NopCloser(bytes.NewReader(body))})
+			}
+			require.Nil(t, apiErr)
+			assert.Equal(t, tc.wantBilling, info.BillingImageCount)
 		})
 	}
 }
