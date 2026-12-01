@@ -1679,6 +1679,36 @@ func TestDoubaoVideoReferenceFields(t *testing.T) {
 		}
 		body := viaGateway(t, gateway, v20, map[string]any{"prompt": "a cat", "videos": []any{"https://cdn.example/v.mp4"}})
 		assert.NotContains(t, body, "omni_reference_task_type", "a default ratio leaves the task type to Ark")
+		assert.Equal(t, -1.0, body["duration"], "a reference video without a length leaves it to the model")
+		assert.Equal(t, "720p", body["resolution"], "Ark's default resolution")
+		body = viaGateway(t, gateway, v20, map[string]any{"prompt": "a cat", "seconds": 6, "metadata": map[string]any{"resolution": "1080p"}})
+		assert.Equal(t, "1080p", body["resolution"])
+		assert.Equal(t, 6.0, body["duration"])
+
+		// A gateway takes media only as links.
+		decoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"model": v20, "body": map[string]any{"kind": "json", "value": map[string]any{"model": v20, "prompt": "a cat", "metadata": map[string]any{"firstFrame": "data:image/png;base64,AAAA"}}},
+		})
+		require.NoError(t, err)
+		_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{"model": v20, "upstreamModel": v20, "requestBody": alibabaObject(t, decoded)["requestBody"], "baseUrl": gateway, "apiKey": "key"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "不支持 Base64")
+
+		// The gateway finds a draft by Ark's cgt- id and refuses a request without a prompt.
+		decoded, err = plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"model": v25, "body": map[string]any{"kind": "json", "value": map[string]any{"model": v25, "metadata": map[string]any{"resolution": "1080p"},
+				"content": []any{map[string]any{"type": "draft_task", "draft_task": map[string]any{"id": "task_draft_pub"}}}}},
+		})
+		require.NoError(t, err)
+		descriptor, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"model": v25, "upstreamModel": v25, "requestBody": alibabaObject(t, decoded)["requestBody"], "baseUrl": gateway, "apiKey": "key",
+			"originTasks": []any{map[string]any{"taskId": "task_draft_pub", "upstreamTaskId": "task_gateway_1", "status": "SUCCESS", "data": map[string]any{"doubao-id": "cgt-draft-1"}}},
+		})
+		require.NoError(t, err)
+		body = alibabaObject(t, descriptor)["body"].(map[string]any)
+		assert.Equal(t, []any{map[string]any{"type": "draft_task", "draft_task": map[string]any{"id": "cgt-draft-1"}}}, body["content"])
+		assert.Equal(t, "draft", body["prompt"])
+		assert.NotContains(t, body, "ratio")
 
 		// Ark itself keeps its defaults and its 2.5 frame rule.
 		body = viaGateway(t, doubaoBaseURL, v20, map[string]any{"prompt": "a cat", "seconds": 4})
