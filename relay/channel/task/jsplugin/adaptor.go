@@ -1000,6 +1000,34 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 	return channel.DoTaskApiRequest(a, c, info, body)
 }
 
+// WordSubmitError hands a rejected submission to parseSubmitResponse for a
+// plugin that declared submit-errors@1. The message it throws is the
+// customer's error. A hook that returns instead, fails without throwing or
+// meets an oversized body leaves the host's wording.
+func (a *TaskAdaptor) WordSubmitError(c *gin.Context, resp *http.Response, body []byte, info *relaycommon.RelayInfo) (string, bool) {
+	if !a.plugin.Meta.WordsSubmitErrors() || len(body) > maxTaskPluginPersistedJSONBytes {
+		return "", false
+	}
+	var responseBody any = string(body)
+	var decoded any
+	if common.Unmarshal(body, &decoded) == nil {
+		responseBody = decoded
+	}
+	headers := make(map[string][]string, len(resp.Header))
+	maps.Copy(headers, resp.Header)
+	_, err := a.plugin.Engine.Call(c.Request.Context(), "parseSubmitResponse", a.submitContext(c, info), map[string]any{"statusCode": resp.StatusCode, "headers": headers, "body": responseBody})
+	var hookErr *pluginruntime.HookError
+	if errors.As(err, &hookErr) {
+		return hookErr.Message, true
+	}
+	if err != nil {
+		logger.LogWarn(c, common.LogText("task plugin %s could not word a rejected submission (status %d): %v", a.plugin.Meta.Key, resp.StatusCode, err))
+	} else {
+		logger.LogWarn(c, common.LogText("task plugin %s accepted a rejected submission (status %d); keeping the host message", a.plugin.Meta.Key, resp.StatusCode))
+	}
+	return "", false
+}
+
 func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (_ *channel.TaskSubmitResponse, taskErr *dto.TaskError) {
 	started := time.Now()
 	var responseBody any

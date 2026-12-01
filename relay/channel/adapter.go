@@ -167,6 +167,13 @@ type TaskValidatedBillingProvider interface {
 	EstimateBillingValidated(c *gin.Context, info *relaycommon.RelayInfo) (map[string]float64, error)
 }
 
+// TaskSubmitErrorWording lets an adaptor word a rejected task submission
+// (non-2xx) for customers. handled=false keeps the host's own wording; the
+// upstream status still drives retries, and nothing was charged.
+type TaskSubmitErrorWording interface {
+	WordSubmitError(c *gin.Context, resp *http.Response, body []byte, info *relaycommon.RelayInfo) (message string, handled bool)
+}
+
 // TaskValidatedUsageFactsProvider is the tiered-billing counterpart to
 // TaskValidatedBillingProvider.
 type TaskValidatedUsageFactsProvider interface {

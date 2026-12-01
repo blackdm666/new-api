@@ -143,6 +143,13 @@ func (m Meta) AcceptsAutoDuration() bool {
 	return slices.Contains(m.RequiredCapabilities, CapabilityDurationAuto)
 }
 
+// WordsSubmitErrors reports whether the plugin declared submit-errors@1:
+// parseSubmitResponse also receives rejected submissions (non-2xx), and the
+// message it throws replaces the host's generic wording of the rejection.
+func (m Meta) WordsSubmitErrors() bool {
+	return slices.Contains(m.RequiredCapabilities, CapabilitySubmitErrors)
+}
+
 // JSONTextMember names the member of a hook result (a decoded requestBody, a
 // request descriptor's body) that the host also takes as JSON text, for a
 // plugin that preserves JSON order; it is empty for other plugins.
