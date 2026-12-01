@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -199,7 +200,7 @@ func TestXinMengImageInputsBecomePublicURLs(t *testing.T) {
 		{"data URL", "midjourney-v8.2", `"data:image/png;base64,` + encoded + `"`, `"https://assets.example/media/reference-media/1.png"`, 1},
 		{"bare base64", "midjourney-v8.2-fast", `"` + encoded + `"`, `"https://assets.example/media/reference-media/1.png"`, 1},
 		{"URL kept", "midjourney-v8.2", `"https://88api.ai/cat.png"`, `"https://88api.ai/cat.png"`, 0},
-		{"mixed array", "midjourney-v8.2-turbo", `["https://88api.ai/cat.png","data:image/png;base64,` + encoded + `"]`, `["https://88api.ai/cat.png","https://assets.example/media/reference-media/1.png"]`, 1},
+		{"single-item array", "midjourney-v8.2-turbo", `["data:image/png;base64,` + encoded + `"]`, `"https://assets.example/media/reference-media/1.png"`, 1},
 		{"other models untouched", "gpt-image-1", `"data:image/png;base64,` + encoded + `"`, `"data:image/png;base64,` + encoded + `"`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,13 +265,101 @@ func TestXinMengMultipartImageEditBecomesJSON(t *testing.T) {
 		"prompt":"edit",
 		"n":1,
 		"response_format":"url",
-		"image":["https://assets.example/media/reference-media/1.png","https://assets.example/media/reference-media/2.png"]
+		"image_urls":["https://assets.example/media/reference-media/1.png","https://assets.example/media/reference-media/2.png"]
 	}`, string(encoded))
 	assert.Equal(t, [][]byte{[]byte("first.png"), []byte("second.png")}, *uploads)
 
 	header := http.Header{}
 	require.NoError(t, (&Adaptor{}).SetupRequestHeader(c, &header, info))
 	assert.Equal(t, "application/json", header.Get("Content-Type"))
+}
+
+// XinMeng's image field takes one string, and its documented image_urls and
+// aspect_ratio fields are outside our DTO. Every reference image field is
+// merged into image (one image) or image_urls (several), aspect_ratio is
+// forwarded, and other undeclared fields are still dropped because XinMeng
+// rejects unknown properties.
+func TestXinMengReferenceImagesAndAspectRatio(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	png := []byte("fake png image")
+	encoded := base64.StdEncoding.EncodeToString(png)
+	for _, tc := range []struct {
+		name, body, want string
+		uploads          int
+	}{
+		{
+			"image_urls and aspect_ratio",
+			`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":"16:9","image_urls":["https://a.example/1.png","https://a.example/2.png"],"seed_extra":1}`,
+			`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":"16:9","image_urls":["https://a.example/1.png","https://a.example/2.png"]}`, 0,
+		},
+		{
+			"image array becomes image_urls",
+			`{"model":"midjourney-v8.2","prompt":"p","image":["https://a.example/1.png","data:image/png;base64,` + encoded + `"]}`,
+			`{"model":"midjourney-v8.2","prompt":"p","image_urls":["https://a.example/1.png","https://assets.example/media/reference-media/1.png"]}`, 1,
+		},
+		{
+			"fields merged in order without duplicates",
+			`{"model":"midjourney-v8.2-fast","prompt":"p","image":"https://a.example/1.png","images":["https://a.example/2.png"],"referenceImages":["https://a.example/1.png","https://a.example/3.png"]}`,
+			`{"model":"midjourney-v8.2-fast","prompt":"p","image_urls":["https://a.example/1.png","https://a.example/2.png","https://a.example/3.png"]}`, 0,
+		},
+		{
+			"single image_urls entry is sent as image",
+			`{"model":"midjourney-v8.2","prompt":"p","image_urls":["https://a.example/1.png"],"aspect_ratio":null}`,
+			`{"model":"midjourney-v8.2","prompt":"p","image":"https://a.example/1.png"}`, 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uploads := stubXinMengMedia(t, nil)
+			var request dto.ImageRequest
+			require.NoError(t, common.Unmarshal([]byte(tc.body), &request))
+			converted, err := (&Adaptor{}).ConvertImageRequest(newXinMengJSONContext("/v1/images/generations"), xinMengInfo(relayconstant.RelayModeImagesGenerations, request.Model), request)
+			require.NoError(t, err)
+			body, err := common.Marshal(converted)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(body))
+			assert.Len(t, *uploads, tc.uploads)
+		})
+	}
+
+	for _, body := range []string{
+		`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":16}`,
+		`{"model":"midjourney-v8.2","prompt":"p","image_urls":[{"url":"https://a.example/1.png"}]}`,
+	} {
+		var request dto.ImageRequest
+		require.NoError(t, common.Unmarshal([]byte(body), &request))
+		_, err := (&Adaptor{}).ConvertImageRequest(newXinMengJSONContext("/v1/images/generations"), xinMengInfo(relayconstant.RelayModeImagesGenerations, request.Model), request)
+		var apiErr *types.NewAPIError
+		require.ErrorAs(t, err, &apiErr, body)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode, body)
+		assert.True(t, types.IsSkipRetryError(apiErr), body)
+	}
+}
+
+// Requests XinMeng refuses fail the same way on every attempt, and after the
+// 504 handoff it keeps running (and charging) the original task, so these
+// must not be retried. Transient upstream failures still are.
+func TestXinMengImageRejectionIsNotRetried(t *testing.T) {
+	mj := xinMengInfo(relayconstant.RelayModeImagesGenerations, "midjourney-v8.2")
+	for _, tc := range []struct {
+		status  int
+		message string
+		info    *relaycommon.RelayInfo
+		want    bool
+	}{
+		{http.StatusBadRequest, "提示词过长: 1334 字符", mj, true},
+		{http.StatusTooManyRequests, "1 秒内重复提交相同请求, 请稍候再试", mj, true},
+		{http.StatusTooManyRequests, "rate limit exceeded", mj, false},
+		{http.StatusGatewayTimeout, "上游生成超过 10 分钟仍在排队, 任务已转后台继续执行", mj, true},
+		{http.StatusBadGateway, "上游渠道 任务失败: upstream code=9: upstream submit failure: RELAX@1: 无效参数", mj, true},
+		{http.StatusBadGateway, "上游渠道 任务失败: upstream code=4: --q 必须是数字,得到 'high'", mj, true},
+		{http.StatusBadGateway, "上游渠道 任务失败: Your prompt did not pass content safety review.", mj, true},
+		{http.StatusBadGateway, "上游渠道 任务失败: An input file is in a format this model can't process.", mj, true},
+		{http.StatusBadGateway, "上游渠道 任务失败: This model couldn't complete your request right now. Please try again", mj, false},
+		{http.StatusBadGateway, "无效参数", xinMengInfo(relayconstant.RelayModeImagesGenerations, "gpt-image-2"), false},
+	} {
+		err := types.NewOpenAIError(errors.New(tc.message), types.ErrorCodeBadResponseStatusCode, tc.status)
+		assert.Equal(t, tc.want, IsXinMengImageRejection(tc.info, err), "%d %s", tc.status, tc.message)
+	}
 }
 
 // Upstream result links name the provider's image host, which is often slow
