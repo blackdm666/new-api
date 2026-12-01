@@ -324,7 +324,7 @@ export const meta = {
   },
   // 1.4.0's Seedance native changes on the current host; Seedream streaming,
   // Base64 output and the unprefixed vendor paths need the newer host.
-  version: "1.4.0-88api.15",
+  version: "1.4.0-88api.16",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
   models: Object.keys(VIDEO_MODELS).concat(Object.keys(IMAGE_MODELS)),
@@ -1218,13 +1218,36 @@ function videoReferenceContent(ctx) {
   return content.concat(sent);
 }
 
+// A channel whose base URL is outside the Ark domains reaches Seedance through
+// another New API gateway relaying the Ark task route. Such gateways check
+// `ratio` themselves and fail a task sent without one, where Ark would apply its
+// default; Seedance 2.5's first-frame tasks, for which Ark refuses a named
+// ratio, pass with adaptive.
+const ARK_HOSTS = /(^|\.)(volces\.com|volcengineapi\.com|bytepluses\.com|byteplusapi\.com)$/i;
+
+function arkGateway(ctx) {
+  const host = (/^https?:\/\/([^/:?#]+)/i.exec(trimmed(ctx && ctx.baseUrl)) || [])[1] || "";
+  return host !== "" && !ARK_HOSTS.test(host);
+}
+
+// The ratio Ark would apply on its own: a frame, reference video or draft
+// sets the shape, anything else is 16:9.
+function gatewayRatio(body) {
+  if (body.ratio !== undefined) return;
+  const content = Array.isArray(body.content) ? body.content : [];
+  const shaped = hasVideo(content) || content.some((item) => item && (item.role === "first_frame" || item.role === "last_frame" || item.type === "draft_task"));
+  body.ratio = shaped ? "adaptive" : "16:9";
+}
+
 // The Ark task body of a video request: a native request's own body, or the
 // one the host protocols map the prompt, references and seconds onto.
 function videoSubmitBody(ctx) {
   const req = ctx.requestBody || {};
+  const gateway = arkGateway(ctx);
   if (req.vendorBody) {
     const sent = Object.assign({}, req.vendorBody, { model: ctx.upstreamModel || req.vendorBody.model });
     sent.content = rewriteDraftTaskContent(sent.content, ctx.originTasks);
+    if (gateway) gatewayRatio(sent);
     return sent;
   }
   const metadata = req.metadata || {};
@@ -1241,7 +1264,11 @@ function videoSubmitBody(ctx) {
   }
   // Seedance 2.5 and 2.5 flash take the first frame's aspect ratio and reject
   // any ratio sent with a first or last frame, such as the canvas's size 9:16.
-  if (videoProfile(ctx).frameSetsRatio && body.content.some((item) => item.role === "first_frame" || item.role === "last_frame")) delete body.ratio;
+  // A gateway that requires a ratio gets adaptive, which Ark accepts there.
+  if (videoProfile(ctx).frameSetsRatio && body.content.some((item) => item.role === "first_frame" || item.role === "last_frame")) {
+    if (gateway) body.ratio = "adaptive";
+    else delete body.ratio;
+  }
   const hasReference = body.content.length > 0;
   // Without a prompt field, the text items of the request's content are the prompt.
   const prompt = trimmed(req.prompt)
@@ -1263,6 +1290,7 @@ function videoSubmitBody(ctx) {
   // so it is sent as reference generation, which keeps the ratio and length.
   const namesShape = (body.ratio !== undefined && body.ratio !== "adaptive") || body.duration > 0;
   if (body.omni_reference_task_type === undefined && namesShape && hasVideo(body.content)) body.omni_reference_task_type = "reference";
+  if (gateway) gatewayRatio(body);
   body.model = ctx.upstreamModel || body.model;
   return body;
 }
@@ -1353,9 +1381,29 @@ const ARK_MODERATION_CAUSES = {
 // The gateway refunds every failed task. Ark's own wording is kept only where
 // no fixed sentence covers it, without request ids, links, the Ark account or
 // endpoint IDs.
+// Gateways relaying the Ark task route wrap its error in JSON strings, at times
+// twice: {"code":"fail_to_fetch_task","message":"{\"error\":{\"code\":…}}"}.
+function innermostTaskError(error) {
+  let code = trimmed(error && error.code);
+  let message = trimmed(error && error.message);
+  for (let depth = 0; depth < 4 && message.startsWith("{"); depth++) {
+    let parsed;
+    try {
+      parsed = JSON.parse(message);
+    } catch (_) {
+      break;
+    }
+    const inner = parsed && parsed.error && typeof parsed.error === "object" ? parsed.error : parsed;
+    const innerMessage = inner && typeof inner.message === "string" ? trimmed(inner.message) : "";
+    if (!innerMessage) break;
+    code = trimmed(inner.code) || code;
+    message = innerMessage;
+  }
+  return { code: code, message: message };
+}
+
 function arkTaskFailureReason(error, status) {
-  const code = trimmed(error && error.code);
-  const message = trimmed(error && error.message);
+  const { code, message } = innermostTaskError(error);
   const moderated = ARK_MODERATION.exec(message);
   if (moderated) {
     const output = moderated[1].toLowerCase() === "output";
@@ -1371,6 +1419,8 @@ function arkTaskFailureReason(error, status) {
   if (code === "InvalidParameter.TaskTypeMismatch")
     return "指定的任务类型与方舟按提示词识别的不一致（例如指定了视频编辑，但被识别为参考生成）。请调整提示词或 omni_reference_task_type 后重试，本次不扣费。";
   if (code === "SetLimitExceeded" || /^(QuotaExceeded|AccountOverdue|ServiceNotOpen)/.test(code)) return "视频服务暂时不可用，请稍后重试，本次不扣费。";
+  if (/DownloadFailed|Failed to download media/i.test(message))
+    return "参考素材的链接无法下载（链接已失效、需要登录或从中国大陆打不开），请换一个可公开访问的链接后重试，本次不扣费。";
   if (status === "expired") return "任务超时未完成，本次不扣费。";
   if (status === "cancelled") return "任务已取消，本次不扣费。";
   const detail = message
@@ -1379,7 +1429,7 @@ function arkTaskFailureReason(error, status) {
     .replace(/\s*\[\d{6,}\]/g, "")
     .replace(/\[?\bep-\d{14}-[a-z0-9]+\b\]?/gi, "[接入点]")
     .replace(/[\s.。]+$/, "");
-  if (code.startsWith("InvalidParameter")) return "视频服务拒绝了这次请求的参数或素材" + (detail ? "，原因：" + detail : "") + "。请修改后重试，本次不扣费。";
+  if (code.startsWith("InvalidParam")) return "视频服务拒绝了这次请求的参数或素材" + (detail ? "，原因：" + detail : "") + "。请修改后重试，本次不扣费。";
   return "生成失败" + (detail ? "，原因：" + detail : "") + "。本次不扣费。";
 }
 
