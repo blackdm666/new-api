@@ -75,6 +75,16 @@ describe('resolveModelProvider', () => {
     })
   })
 
+  it('maps the video-upscale model to 88API with its own icon', () => {
+    for (const model of ['video-upscale', 'VIDEO-UPSCALE', '88api/video-upscale']) {
+      expect(resolveModelProvider(model)).toMatchObject({
+        name: '88API',
+        icon: 'VideoUpscale',
+      })
+    }
+    expect(resolveModelProvider('video-upscale-pro-x')).toBeNull()
+  })
+
   it('returns null for unknown models', () => {
     expect(resolveModelProvider('totally-unknown-model')).toBeNull()
   })
