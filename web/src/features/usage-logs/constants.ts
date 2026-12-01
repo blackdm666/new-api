@@ -197,6 +197,10 @@ export const TASK_ACTIONS = {
   REMIX: 'remix',
   TEXT_TO_IMAGE: 'text_to_image',
   IMAGE_TO_IMAGE: 'image_to_image',
+  // Task plugins: video edit / extend (Vertex Omni) and video super-resolution
+  VIDEO_EDIT: 'edit',
+  VIDEO_EXTEND: 'extend',
+  VIDEO_UPSCALE: 'video_upscale',
 } as const
 
 /**
@@ -326,6 +330,9 @@ export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_ACTIONS.REMIX]: { label: 'Video Remix', variant: 'blue' },
   [TASK_ACTIONS.TEXT_TO_IMAGE]: { label: 'Text to Image', variant: 'pink' },
   [TASK_ACTIONS.IMAGE_TO_IMAGE]: { label: 'Image to Image', variant: 'pink' },
+  [TASK_ACTIONS.VIDEO_EDIT]: { label: 'Video Edit', variant: 'blue' },
+  [TASK_ACTIONS.VIDEO_EXTEND]: { label: 'Video Extend', variant: 'blue' },
+  [TASK_ACTIONS.VIDEO_UPSCALE]: { label: 'Video Upscale', variant: 'blue' },
 }
 
 /**
