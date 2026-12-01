@@ -606,6 +606,7 @@ func TestUpstreamTaskSubmitErrorOmitsProviderEnvelope(t *testing.T) {
 		{"not json", `<html>vendor gateway</html>`, "上游任务提交失败（状态码 400），请稍后重试。"},
 		// A New API gateway passes the provider's error body on as its message.
 		{"gateway wraps provider body", `{"code":"fail_to_fetch_task","message":"{\"error\":{\"code\":\"InvalidParameter\",\"message\":\"The parameter duration is invalid.\",\"type\":\"BadRequest\"}}","data":null}`, "The parameter duration is invalid."},
+		{"ark request id", `{"error":{"code":"InvalidParameter","message":"The parameter ` + "`content[0].video_url.url`" + ` specified in the request is not valid: resource not found. Request id: 02179575018710176557c22fc912c20"}}`, "The parameter `content[0].video_url.url` specified in the request is not valid: resource not found"},
 		{"gateway message that only looks like json", `{"code":"fail_to_fetch_task","message":"{\"trace\":\"vendor\"}"}`, `{"trace":"vendor"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -698,6 +699,8 @@ func TestUpstreamTaskSubmitErrorReportsExhaustedProviderAccount(t *testing.T) {
 		{"88API English token quota", http.StatusForbidden, `{"error":{"message":"Insufficient token quota: this token has ¥2.00 left, and this request needs ¥12.84 reserved."}}`},
 		{"payment required", http.StatusPaymentRequired, `{"code":402,"msg":"积分不足"}`},
 		{"payment required without body", http.StatusPaymentRequired, ``},
+		// A Google Cloud project reached the spend cap set on its budget; the text names the project.
+		{"vertex spend cap", http.StatusForbidden, `{"error":{"code":403,"message":"Spend cap breached for project: projects/774708994693 for service: aiplatform.googleapis.com. Correlation id: -540391929641841322","status":"PERMISSION_DENIED"}}`},
 		{"openai quota", http.StatusTooManyRequests, `{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}`},
 		{"credit balance", http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API."}}`},
 	} {
@@ -856,6 +859,74 @@ export function extractUsage() { return {seconds:2}; }
 			}
 			require.NotNil(t, info.TieredBillingSnapshot)
 			assert.Equal(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
+		})
+	}
+}
+
+// A plugin that declares submit-errors@1 words rejected submissions itself:
+// parseSubmitResponse receives the non-2xx response and the message it throws
+// reaches the customer. The upstream status still drives the retry rules, an
+// exhausted provider account stays the host's, and a hook that returns leaves
+// the host's wording.
+func TestRelayTaskSubmitLetsPluginWordRejectedSubmission(t *testing.T) {
+	service.InitHttpClient()
+	const source = `
+export const meta = {apiVersion:1,key:"status-words",name:"Status Words",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task",requiredCapabilities:["submit-errors@1"]};
+export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl+"/submit", method:"POST", body:{model: ctx.model}, action:"text_to_video"}; }
+export function parseSubmitResponse(ctx, response) {
+  if (response.statusCode >= 400 && response.body && response.body.code === "invalid_request") throw new Error("素材无法下载，请换成公开的 https 链接，本次不扣费。");
+  if (response.statusCode >= 500) throw new Error("视频服务暂时繁忙，请稍后重试，本次不扣费。");
+  if (response.statusCode >= 400) return {taskId: "ignored"};
+  return {taskId: response.body.id};
+}
+export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
+export function parseTaskResult() { return {status:"SUCCESS"}; }
+`
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		wantCode    string
+		wantMessage string
+		wantQuota   bool
+	}{
+		{"plugin words a 400", http.StatusBadRequest, `{"code":"invalid_request","message":"请求格式无效，请检查 JSON 请求体。","request_id":"req-9"}`, "fail_to_fetch_task", "素材无法下载，请换成公开的 https 链接，本次不扣费。", false},
+		{"plugin words a 502", http.StatusBadGateway, `<html>bad gateway</html>`, "fail_to_fetch_task", "视频服务暂时繁忙，请稍后重试，本次不扣费。", false},
+		{"hook that returns keeps the host message", http.StatusUnprocessableEntity, `{"message":"duration out of range"}`, "fail_to_fetch_task", "duration out of range", false},
+		{"exhausted provider account stays the host's", http.StatusPaymentRequired, `{"code":"invalid_request","msg":"积分不足"}`, "upstream_unavailable", taskUpstreamUnavailableMessage, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saveBillingConfig(t)
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+				"billing_setting.billing_mode": `{"declared-model":"tiered_expr"}`,
+				"billing_setting.billing_expr": `{"declared-model":"tier(\"flat\", 3)"}`,
+			}))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			c, info := newTaskSubmitContext(t, "declared-model", "")
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+			c.Set("group", "default")
+			info.UserGroup, info.UsingGroup = "default", "default"
+			info.OriginModelName = "declared-model"
+			info.Billing = &imageReservation{limit: 1 << 30}
+			pinMappingOrderPlugin(t, c, source)
+
+			result, taskErr := RelayTaskSubmit(c, info)
+			require.NotNil(t, taskErr)
+			assert.Nil(t, result)
+			assert.Equal(t, tc.wantCode, taskErr.Code)
+			assert.Equal(t, tc.wantMessage, taskErr.Message)
+			assert.Equal(t, tc.wantMessage, taskErr.Error.Error(), "the user error log carries the same wording")
+			assert.Equal(t, tc.wantQuota, taskErr.UpstreamQuotaExhausted)
+			assert.False(t, taskErr.LocalError, "an upstream rejection keeps the channel retry rules")
+			if !tc.wantQuota {
+				assert.Equal(t, tc.status, taskErr.StatusCode)
+			}
 		})
 	}
 }

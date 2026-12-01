@@ -18,6 +18,9 @@ const (
 	CapabilityTaskPreflight  = "task-preflight@1"
 	CapabilityJSONOrder      = "json-order@1"
 	CapabilityDurationAuto   = "duration-auto@1"
+	// CapabilitySubmitErrors hands rejected submissions (non-2xx) to
+	// parseSubmitResponse so the plugin words the customer's error.
+	CapabilitySubmitErrors = "submit-errors@1"
 	// CapabilityTaskPreflightRounds repeats preflight and upload, one round per
 	// provider-side upload, until buildPreflightRequest returns null.
 	CapabilityTaskPreflightRounds = "task-preflight@2"
@@ -33,7 +36,7 @@ func HasCapability(name string) bool {
 	return name == CapabilityJSONClone || name == CapabilitySubmitSSEDelta ||
 		name == CapabilityQuerySSEDelta || name == CapabilityTaskPreflight ||
 		name == CapabilityTaskPreflightRounds || name == CapabilityJSONOrder ||
-		name == CapabilityDurationAuto
+		name == CapabilityDurationAuto || name == CapabilitySubmitErrors
 }
 
 // JSONState owns a request-local JSON result. Appended strings stay in Go and

@@ -389,7 +389,15 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		// envelope, codes and URLs can identify the upstream. Only its error
 		// message is public; the body stays in the server log for diagnosis.
 		logger.LogWarn(c, fmt.Sprintf("task upstream rejected submission (channel #%d, status %d): %s", info.ChannelId, resp.StatusCode, common.LocalLogPreview(string(responseBody))))
-		return nil, upstreamTaskSubmitError(responseBody, resp.StatusCode, strings.HasPrefix(c.ContentType(), "multipart/"))
+		taskErr := upstreamTaskSubmitError(responseBody, resp.StatusCode, strings.HasPrefix(c.ContentType(), "multipart/"))
+		// An exhausted provider account stays the host's: it alerts the channel
+		// and fails over, whatever the plugin would call it.
+		if wording, ok := adaptor.(channel.TaskSubmitErrorWording); ok && !taskErr.UpstreamQuotaExhausted {
+			if message, handled := wording.WordSubmitError(c, resp, responseBody, info); handled {
+				return nil, service.TaskErrorWrapper(errors.New(message), "fail_to_fetch_task", resp.StatusCode)
+			}
+		}
+		return nil, taskErr
 	}
 
 	// 10. Parse only. The controller presents the response after the durable
@@ -532,7 +540,7 @@ const (
 // "Insufficient balance", "Insufficient token quota").
 var (
 	upstreamQuotaErrorCodes   = []string{"insufficient_user_quota", "insufficient_quota", "insufficient_balance", "insufficient_credit", "insufficient_credits"}
-	upstreamQuotaErrorPhrases = []string{"预扣费额度失败", "额度不足", "額度不足", "余额不足", "餘額不足", "积分不足", "token quota is not enough", "insufficient token quota", "insufficient user quota", "not enough quota to pre-consume", "subscription quota is insufficient", "credit balance is too low", "exceeded your current quota", "insufficient balance", "insufficient credit", "insufficient quota"}
+	upstreamQuotaErrorPhrases = []string{"预扣费额度失败", "额度不足", "額度不足", "余额不足", "餘額不足", "积分不足", "token quota is not enough", "insufficient token quota", "insufficient user quota", "not enough quota to pre-consume", "subscription quota is insufficient", "credit balance is too low", "exceeded your current quota", "insufficient balance", "insufficient credit", "insufficient quota", "spend cap breached"}
 )
 
 // A Google Cloud project whose billing account stopped (spent credits, closed
@@ -586,10 +594,16 @@ func upstreamTaskSubmitError(body []byte, statusCode int, localUpload bool) *dto
 	default:
 		if moderated := arkInputModerationMessage(message, localUpload); moderated != "" {
 			message = moderated
+		} else {
+			message = upstreamRequestIDSuffix.ReplaceAllString(message, "")
 		}
 	}
 	return service.TaskErrorWrapper(errors.New(message), "fail_to_fetch_task", statusCode)
 }
+
+// Volcengine Ark ends its messages with the provider's request id, which
+// identifies the provider account to anyone who reports it there.
+var upstreamRequestIDSuffix = regexp.MustCompile(`(?i)[\s.。]*request id:\s*\S*\s*$`)
 
 // Volcengine Ark (Seedance) refuses moderated input when the task is
 // submitted, before anything is created or charged:
