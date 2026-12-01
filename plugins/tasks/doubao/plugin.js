@@ -324,7 +324,7 @@ export const meta = {
   },
   // 1.4.0's Seedance native changes on the current host; Seedream streaming,
   // Base64 output and the unprefixed vendor paths need the newer host.
-  version: "1.4.0-88api.16",
+  version: "1.4.0-88api.17",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
   models: Object.keys(VIDEO_MODELS).concat(Object.keys(IMAGE_MODELS)),
@@ -593,7 +593,10 @@ export function buildPreflightRequest(ctx) {
   return assetRequest(plan.library, "CreateAsset", { GroupId: plan.library.groupId, URL: entry.url, AssetType: entry.kind.assetType, Name: name }, step.delayMs);
 }
 
-function rewriteDraftTaskContent(content, originTasks) {
+// Ark names a draft by its cgt- task id. A gateway relaying the Ark task route
+// returns its own task id instead and keeps Ark's under "doubao-id" in the task
+// record, and finds the draft only by that one.
+function rewriteDraftTaskContent(content, originTasks, gateway) {
   if (!Array.isArray(content)) return content;
   return content.map(function (item) {
     if (!item || typeof item !== "object" || Array.isArray(item) || item.type !== "draft_task") return item;
@@ -604,7 +607,8 @@ function rewriteDraftTaskContent(content, originTasks) {
     if (Array.isArray(originTasks)) {
       for (const task of originTasks) {
         if (task && task.taskId === publicId) {
-          upstream = trimmed(task.upstreamTaskId);
+          const data = task.data && typeof task.data === "object" ? task.data : {};
+          upstream = (gateway && trimmed(data["doubao-id"])) || trimmed(task.upstreamTaskId);
           break;
         }
       }
@@ -1230,13 +1234,29 @@ function arkGateway(ctx) {
   return host !== "" && !ARK_HOSTS.test(host);
 }
 
-// The ratio Ark would apply on its own: a frame, reference video or draft
-// sets the shape, anything else is 16:9.
-function gatewayRatio(body) {
-  if (body.ratio !== undefined) return;
+// What such a gateway requires that Ark fills in itself: a ratio (Ark's own
+// default: adaptive with a frame or reference video, otherwise 16:9), a
+// resolution (720p), and with a reference video a duration (-1, the model's
+// choice). A draft is made formal from the draft alone, as Ark requires, but
+// the gateway refuses a request without a prompt, so it gets a placeholder one.
+// The gateway takes media only as links.
+function gatewayDefaults(body) {
   const content = Array.isArray(body.content) ? body.content : [];
-  const shaped = hasVideo(content) || content.some((item) => item && (item.role === "first_frame" || item.role === "last_frame" || item.type === "draft_task"));
-  body.ratio = shaped ? "adaptive" : "16:9";
+  for (const item of content) {
+    const media = item && (item.image_url || item.video_url || item.audio_url);
+    if (media && /^data:/i.test(trimmed(media.url)))
+      throw new Error("这条线路只接受素材链接，不支持 Base64 或本地上传的图片、视频、音频。请把素材换成可公开访问的链接后重试。");
+  }
+  if (body.resolution === undefined) body.resolution = "720p";
+  if (content.some((item) => item && item.type === "draft_task")) {
+    if (!trimmed(body.prompt) && !content.some((item) => item && item.type === "text" && trimmed(item.text))) body.prompt = "draft";
+    return;
+  }
+  if (body.ratio === undefined) {
+    const shaped = hasVideo(content) || content.some((item) => item && (item.role === "first_frame" || item.role === "last_frame"));
+    body.ratio = shaped ? "adaptive" : "16:9";
+  }
+  if (body.duration === undefined && hasVideo(content)) body.duration = -1;
 }
 
 // The Ark task body of a video request: a native request's own body, or the
@@ -1246,8 +1266,8 @@ function videoSubmitBody(ctx) {
   const gateway = arkGateway(ctx);
   if (req.vendorBody) {
     const sent = Object.assign({}, req.vendorBody, { model: ctx.upstreamModel || req.vendorBody.model });
-    sent.content = rewriteDraftTaskContent(sent.content, ctx.originTasks);
-    if (gateway) gatewayRatio(sent);
+    sent.content = rewriteDraftTaskContent(sent.content, ctx.originTasks, gateway);
+    if (gateway) gatewayDefaults(sent);
     return sent;
   }
   const metadata = req.metadata || {};
@@ -1278,7 +1298,7 @@ function videoSubmitBody(ctx) {
         .map((item) => item.text)
         .join("\n");
   if (trimmed(prompt) || !hasReference) body.content.push({ type: "text", text: prompt || "" });
-  body.content = rewriteDraftTaskContent(body.content, ctx.originTasks);
+  body.content = rewriteDraftTaskContent(body.content, ctx.originTasks, gateway);
   // -1 lets the model pick the length; extractUsage reserves the longest one.
   // /v1/video/generations names the length duration, the other protocols seconds.
   const seconds = Number.parseInt(req.seconds || req.duration || "", 10);
@@ -1290,7 +1310,7 @@ function videoSubmitBody(ctx) {
   // so it is sent as reference generation, which keeps the ratio and length.
   const namesShape = (body.ratio !== undefined && body.ratio !== "adaptive") || body.duration > 0;
   if (body.omni_reference_task_type === undefined && namesShape && hasVideo(body.content)) body.omni_reference_task_type = "reference";
-  if (gateway) gatewayRatio(body);
+  if (gateway) gatewayDefaults(body);
   body.model = ctx.upstreamModel || body.model;
   return body;
 }
