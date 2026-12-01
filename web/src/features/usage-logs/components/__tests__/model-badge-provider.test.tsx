@@ -33,6 +33,7 @@ describe('usage log model badge provider logos', () => {
     ['seedance2.5满血版备用1', 'Seedance', 'Jimeng.Color'],
     ['SD2.0 720P', 'Seedance', 'Jimeng.Color'],
     ['veo-3.1-fast', 'Vertex AI', 'VertexAI.Color'],
+    ['magi-2', 'Sand AI', 'SandAI'],
   ])('shows the provider logo for %s', (modelName, provider, iconName) => {
     render(<ModelBadge modelName={modelName} />)
 

@@ -236,6 +236,8 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
   { name: 'Vidu', icon: 'Vidu.Color', keywords: ['vidu'] },
   { name: 'Suno', icon: 'Suno', keywords: ['suno'] },
   { name: 'Jimeng', icon: 'Jimeng.Color', keywords: ['jimeng'] },
+  // MAGI video models (magi-2, magi-1); magistral stays Mistral above.
+  { name: 'Sand AI', icon: 'SandAI', pattern: /(?:^|[/.:])magi-?\d/ },
 ]
 
 export function resolveModelProvider(modelName: string): ModelProvider | null {
