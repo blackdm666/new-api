@@ -238,6 +238,8 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
   { name: 'Jimeng', icon: 'Jimeng.Color', keywords: ['jimeng'] },
   // MAGI video models (magi-2, magi-1); magistral stays Mistral above.
   { name: 'Sand AI', icon: 'SandAI', pattern: /(?:^|[/.:])magi-?\d/ },
+  // 88API's own video super-resolution model; same icon as the model square.
+  { name: '88API', icon: 'VideoUpscale', pattern: /(?:^|[/.:])video-upscale$/ },
 ]
 
 export function resolveModelProvider(modelName: string): ModelProvider | null {
