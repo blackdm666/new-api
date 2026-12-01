@@ -63,6 +63,18 @@ describe('resolveModelProvider', () => {
     )
   })
 
+  it('maps MAGI video models to Sand AI without catching Magistral', () => {
+    for (const model of ['magi-2', 'MAGI-2', 'magi-1', 'sandai/magi-2']) {
+      expect(resolveModelProvider(model)).toMatchObject({
+        name: 'Sand AI',
+        icon: 'SandAI',
+      })
+    }
+    expect(resolveModelProvider('magistral-medium-latest')).toMatchObject({
+      name: 'Mistral',
+    })
+  })
+
   it('returns null for unknown models', () => {
     expect(resolveModelProvider('totally-unknown-model')).toBeNull()
   })
