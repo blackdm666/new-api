@@ -34,13 +34,27 @@ import {
   type ReactNode,
 } from 'react'
 
+// 88API site logo (web/public/logo.png scaled to 128px), used for 88API's own models.
+import api88Logo from '@/assets/brand-icons/88api.png'
 // Official Sand AI (MAGI) favicon: https://sand.ai/migrated/assets/svg/favicon.svg
 import sandaiLogo from '@/assets/brand-icons/sandai.svg'
 import sglangLogo from '@/assets/brand-icons/sglang.svg'
+// 88API video super-resolution (video-upscale), drawn in the 88API brand colours.
+import videoUpscaleLogo from '@/assets/brand-icons/video-upscale.svg'
 import { IconSub2api } from '@/assets/custom/icon-sub2api'
 import { IconWan } from '@/assets/custom/icon-wan'
 
 const CUSTOM_ICONS: Record<string, ComponentType<{ size?: number }>> = {
+  '88API': (props) => (
+    <img
+      src={api88Logo}
+      alt=''
+      aria-hidden='true'
+      width={props.size ?? 20}
+      height={props.size ?? 20}
+      className='object-contain'
+    />
+  ),
   SandAI: (props) => (
     <img
       src={sandaiLogo}
@@ -62,6 +76,16 @@ const CUSTOM_ICONS: Record<string, ComponentType<{ size?: number }>> = {
     />
   ),
   Sub2API: IconSub2api,
+  VideoUpscale: (props) => (
+    <img
+      src={videoUpscaleLogo}
+      alt=''
+      aria-hidden='true'
+      width={props.size ?? 20}
+      height={props.size ?? 20}
+      className='object-contain'
+    />
+  ),
   Wan: IconWan,
 }
 

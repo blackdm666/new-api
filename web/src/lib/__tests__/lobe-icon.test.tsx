@@ -135,9 +135,11 @@ describe('Lobe icons', () => {
       expect.arrayContaining([
         'OpenAI',
         'Claude.Color',
+        '88API',
         'SandAI',
         'SGLang',
         'Sub2API',
+        'VideoUpscale',
         'Wan',
       ])
     )
@@ -148,5 +150,15 @@ describe('Lobe icons', () => {
     const logo = screen.getByRole('presentation', { hidden: true })
     expect(logo).toHaveAttribute('width', '28')
     expect(screen.queryByText('S')).toBeNull()
+  })
+
+  it('renders the 88API logo and the video-upscale icon as images', () => {
+    for (const name of ['88API', 'VideoUpscale']) {
+      const { unmount } = render(getLobeIcon(name, 32))
+      const logo = screen.getByRole('presentation', { hidden: true })
+      expect(logo).toHaveAttribute('width', '32')
+      expect(screen.queryByText(name.charAt(0))).toBeNull()
+      unmount()
+    }
   })
 })
