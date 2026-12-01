@@ -146,6 +146,7 @@ func countGeminiBillableFunctionCalls(info *relaycommon.RelayInfo, response *dto
 }
 
 func buildUsageFromGeminiResponse(c *gin.Context, info *relaycommon.RelayInfo, response *dto.GeminiChatResponse) dto.Usage {
+	settleGeminiImageCount(info, geminiResponseBillableImageCount(response))
 	metadata := response.GetUsageMetadata()
 	if dto.HasGeminiUsageMetadataTokens(metadata) {
 		usage := buildUsageFromGeminiMetadata(metadata, info.GetEstimatePromptTokens())
@@ -170,6 +171,35 @@ func geminiResponseInlineImageCount(response *dto.GeminiChatResponse) int {
 		}
 	}
 	return count
+}
+
+// geminiResponseBillableImageCount counts final output images. Interim
+// thought images are part of the reasoning trace, not delivered results.
+func geminiResponseBillableImageCount(response *dto.GeminiChatResponse) int {
+	if response == nil {
+		return 0
+	}
+	count := 0
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			if part.Thought || part.InlineData == nil || !strings.HasPrefix(part.InlineData.MimeType, "image/") {
+				continue
+			}
+			count++
+		}
+	}
+	return count
+}
+
+// settleGeminiImageCount bills the images the upstream actually returned
+// (candidateCount, or several images in one turn) for expressions priced by
+// image_count. Gemini requests reserve one image, so a delivered count can
+// only keep or raise that quantity; token-priced and legacy prices are untouched.
+func settleGeminiImageCount(info *relaycommon.RelayInfo, count int) {
+	if info == nil || info.TieredBillingSnapshot == nil || info.TieredBillingSnapshot.EstimatedImageCount == nil {
+		return
+	}
+	info.UpdateImageCount(int64(count))
 }
 
 func responseGeminiChat2OpenAI(c *gin.Context, response *dto.GeminiChatResponse) *dto.OpenAITextResponse {
@@ -204,6 +234,7 @@ func handleFinalStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.Ch
 func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, callback func(data string, geminiResponse *dto.GeminiChatResponse) bool) (*dto.Usage, *types.NewAPIError) {
 	var usage = &dto.Usage{}
 	var imageCount int
+	var billableImageCount int
 	var hasBillableUsageMetadata bool
 	var streamErr error
 	var accumulatedUsageMetadata *dto.GeminiUsageMetadata
@@ -247,6 +278,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 				}
 			}
 		}
+		billableImageCount += geminiResponseBillableImageCount(&geminiResponse)
 		responseText.WriteString(geminiResponseUsageText(&geminiResponse))
 
 		// 更新使用量统计
@@ -267,6 +299,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 	})
 	info.StreamStatus.RequireTerminal()
+	settleGeminiImageCount(info, billableImageCount)
 
 	if !hasBillableUsageMetadata {
 		if info.ReceivedResponseCount > 0 {
