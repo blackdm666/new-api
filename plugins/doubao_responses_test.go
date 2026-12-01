@@ -1099,6 +1099,9 @@ func TestDoubaoVideoFailureReasons(t *testing.T) {
 		{"failed", "InvalidParameter", "Error while downloading: https://m14e8bd28e3bd-mrap.mrap.accesspoint.tos-global.volces.com/2100158866/Image/46f7?X-Tos-Algorithm=TOS4 for [ep-20261112021639-fpcg8]. Request id: 0217", "视频服务拒绝了这次请求的参数或素材，原因：Error while downloading: [链接] for [接入点]。请修改后重试，本次不扣费。"},
 		{"failed", "InternalServiceError", "input media detect failed: invalid_media ", "生成失败，原因：input media detect failed: invalid_media。本次不扣费。"},
 		{"expired", "", "", "任务超时未完成，本次不扣费。"},
+		// A New API gateway relaying the Ark task route wraps the error in JSON strings.
+		{"failed", "volcengine_task_failed", `{"code":"fail_to_fetch_task","message":"{\"error\":{\"code\":\"InvalidParam\",\"message\":\"duration 必须在 4-15 秒之间\"}}","data":null}`, "视频服务拒绝了这次请求的参数或素材，原因：duration 必须在 4-15 秒之间。请修改后重试，本次不扣费。"},
+		{"failed", "volcengine_task_failed", "Material review failed, please replace the material and retry (reason: material content[0] review failed: InvalidParameter.DownloadFailed: [Failed to download media from the provided URL. Please check if the link is accessible.] tos: request error:  Message=fetch object return status code: 403, RequestID=7a04, EC=)", "参考素材的链接无法下载（链接已失效、需要登录或从中国大陆打不开），请换一个可公开访问的链接后重试，本次不扣费。"},
 	}
 	for _, tc := range cases {
 		body := map[string]any{"id": "cgt-1", "status": tc.status}
@@ -1639,6 +1642,49 @@ func TestDoubaoVideoReferenceFields(t *testing.T) {
 		value["model"] = v20
 		body, _, _ = submit(t, v20, value)
 		assert.Equal(t, "16:9", body["ratio"])
+	})
+
+	// A New API gateway relaying the Ark task route fails a task sent without
+	// a ratio, and passes Seedance 2.5 first frames with adaptive.
+	t.Run("a gateway always gets a ratio", func(t *testing.T) {
+		const v25 = "doubao-seedance-2-5-260628"
+		viaGateway := func(t *testing.T, base, model string, value map[string]any) map[string]any {
+			t.Helper()
+			value["model"] = model
+			decoded, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+				"model": model, "body": map[string]any{"kind": "json", "value": value},
+			})
+			require.NoError(t, err)
+			driver := map[string]any{"model": model, "upstreamModel": model, "requestBody": alibabaObject(t, decoded)["requestBody"], "baseUrl": base, "apiKey": "key"}
+			descriptor, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", driver)
+			require.NoError(t, err)
+			return alibabaObject(t, descriptor)["body"].(map[string]any)
+		}
+		const gateway = "https://www.newtoken.club"
+		cases := []struct {
+			name, model string
+			value       map[string]any
+			want        any
+		}{
+			{"text without ratio", v20, map[string]any{"prompt": "a cat", "seconds": 4}, "16:9"},
+			{"named ratio kept", v20, map[string]any{"prompt": "a cat", "size": "9:16"}, "9:16"},
+			{"reference images without ratio", v20, map[string]any{"prompt": "a cat", "images": []any{"https://cdn.example/a.png"}}, "16:9"},
+			{"2.0 first frame without ratio", v20, map[string]any{"prompt": "a cat", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}}, "adaptive"},
+			{"2.5 first frame with a ratio", v25, map[string]any{"prompt": "a cat", "size": "16:9", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}}, "adaptive"},
+			{"reference video without ratio", v20, map[string]any{"prompt": "a cat", "videos": []any{"https://cdn.example/v.mp4"}}, "adaptive"},
+		}
+		for _, tc := range cases {
+			body := viaGateway(t, gateway, tc.model, tc.value)
+			assert.Equal(t, tc.want, body["ratio"], tc.name)
+		}
+		body := viaGateway(t, gateway, v20, map[string]any{"prompt": "a cat", "videos": []any{"https://cdn.example/v.mp4"}})
+		assert.NotContains(t, body, "omni_reference_task_type", "a default ratio leaves the task type to Ark")
+
+		// Ark itself keeps its defaults and its 2.5 frame rule.
+		body = viaGateway(t, doubaoBaseURL, v20, map[string]any{"prompt": "a cat", "seconds": 4})
+		assert.NotContains(t, body, "ratio")
+		body = viaGateway(t, doubaoBaseURL, v25, map[string]any{"prompt": "a cat", "size": "16:9", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}})
+		assert.NotContains(t, body, "ratio")
 	})
 
 	// Left to itself, Seedance may read the prompt as an edit of the reference
