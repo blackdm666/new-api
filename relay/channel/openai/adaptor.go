@@ -528,7 +528,7 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 
 func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.ImageRequest) (any, error) {
 	if isXinMengImageRequest(info) {
-		return convertXinMengImageRequest(c, request)
+		return convertXinMengImageRequest(c, request, info.GetUpstreamModelName())
 	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeImagesEdits:

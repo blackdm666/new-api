@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -38,11 +40,11 @@ func isXinMengImageRequest(info *relaycommon.RelayInfo) bool {
 // images, image_urls, referenceImages or multipart files) is collected, stored
 // as public media when inline, and sent as image for one image or image_urls
 // for several.
-func convertXinMengImageRequest(c *gin.Context, request dto.ImageRequest) (map[string]json.RawMessage, error) {
+func convertXinMengImageRequest(c *gin.Context, request dto.ImageRequest, modelName string) (map[string]json.RawMessage, error) {
 	ctx := c.Request.Context()
-	var references []string
+	var form *multipart.Form
 	if strings.Contains(c.Request.Header.Get("Content-Type"), "multipart/form-data") {
-		form := c.Request.MultipartForm
+		form = c.Request.MultipartForm
 		if form == nil {
 			parsed, err := common.ParseMultipartFormReusable(c)
 			if err != nil {
@@ -63,6 +65,16 @@ func convertXinMengImageRequest(c *gin.Context, request dto.ImageRequest) (map[s
 			}
 			request.Extra["aspect_ratio"] = encoded
 		}
+	}
+	// Checked before any reference image is stored: XinMeng answers a bad
+	// response_format in English and silently draws a bad aspect_ratio as 1:1.
+	aspectRatio, err := xinMengImageOptions(request, modelName)
+	if err != nil {
+		return nil, err
+	}
+
+	var references []string
+	if form != nil {
 		for _, field := range []string{"image", "image[]", "image_urls", "image_urls[]"} {
 			references = append(references, form.Value[field]...)
 		}
@@ -88,7 +100,7 @@ func convertXinMengImageRequest(c *gin.Context, request dto.ImageRequest) (map[s
 			}
 		}
 		if len(references) == 0 {
-			return nil, types.NewErrorWithStatusCode(errors.New("image is required"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			return nil, xinMengBadRequest("图片编辑接口需要参考图：用 image 或 image[] 上传图片文件，或在 image_urls 里填图片链接。本次未提交，不扣费")
 		}
 	}
 	for _, raw := range []json.RawMessage{request.Image, request.Images, request.Extra["image_urls"], request.Extra["referenceImages"]} {
@@ -111,13 +123,6 @@ func convertXinMengImageRequest(c *gin.Context, request dto.ImageRequest) (map[s
 		if !slices.Contains(images, imageURL) {
 			images = append(images, imageURL)
 		}
-	}
-
-	aspectRatio := request.Extra["aspect_ratio"]
-	if t := common.GetJsonType(aspectRatio); t == "unknown" || t == "null" {
-		aspectRatio = nil
-	} else if t != "string" {
-		return nil, types.NewErrorWithStatusCode(errors.New("aspect_ratio must be a string such as \"16:9\""), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 
 	request.Style = nil
@@ -160,6 +165,48 @@ func convertXinMengImageRequest(c *gin.Context, request dto.ImageRequest) (map[s
 	return body, nil
 }
 
+var xinMengAspectRatioPattern = regexp.MustCompile(`^[1-9][0-9]*:[1-9][0-9]*$`)
+
+// xinMengImageOptions checks response_format for every XinMeng image model and,
+// for Midjourney, the aspect_ratio format its prompt --ar accepts (two positive
+// integers and a half-width colon); it returns the aspect_ratio to forward.
+func xinMengImageOptions(request dto.ImageRequest, modelName string) (json.RawMessage, error) {
+	if format := strings.TrimSpace(request.ResponseFormat); format != "" && format != "url" && format != "b64_json" {
+		return nil, xinMengBadRequest(fmt.Sprintf("response_format 只能是 url 或 b64_json，收到的是 %q。本次未提交，不扣费", xinMengShort(format)))
+	}
+	raw := request.Extra["aspect_ratio"]
+	switch common.GetJsonType(raw) {
+	case "unknown", "null":
+		return nil, nil
+	case "string":
+	default:
+		return nil, xinMengBadRequest(`aspect_ratio 要写成字符串，如 "16:9"。本次未提交，不扣费`)
+	}
+	var value string
+	if err := common.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if strings.Contains(strings.ToLower(modelName), "midjourney") && !xinMengAspectRatioPattern.MatchString(value) {
+		return nil, xinMengBadRequest(fmt.Sprintf(`aspect_ratio 格式不对，收到的是 %q：要写成半角冒号分隔的两个正整数，如 "16:9"、"2:3"，不支持 auto、小数和全角冒号。本次未提交，不扣费`, xinMengShort(value)))
+	}
+	return common.Marshal(value)
+}
+
+func xinMengShort(value string) string {
+	if runes := []rune(value); len(runes) > 32 {
+		return string(runes[:32]) + "…"
+	}
+	return value
+}
+
+func xinMengBadRequest(message string) *types.NewAPIError {
+	return types.NewErrorWithStatusCode(errors.New(message), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+}
+
 // xinMengReferenceImageValues reads a reference image field that holds a
 // string or an array of strings.
 func xinMengReferenceImageValues(raw json.RawMessage) ([]string, error) {
@@ -178,7 +225,7 @@ func xinMengReferenceImageValues(raw json.RawMessage) ([]string, error) {
 			return values, nil
 		}
 	}
-	return nil, types.NewErrorWithStatusCode(errors.New("reference images must be an image URL, data URL or base64 string, or an array of them"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	return nil, xinMengBadRequest("参考图格式不对：image、images、image_urls 要填图片链接、data URL 或 base64 字符串，多张时写成字符串数组。本次未提交，不扣费")
 }
 
 func xinMengReferenceImageURL(ctx context.Context, value string) (string, error) {
@@ -197,7 +244,7 @@ func xinMengReferenceImageURL(ctx context.Context, value string) (string, error)
 		content, err = base64.RawStdEncoding.DecodeString(payload)
 	}
 	if err != nil || len(content) == 0 {
-		return "", types.NewErrorWithStatusCode(errors.New("image must be an HTTP(S) URL, a data URL or base64 image data"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		return "", xinMengBadRequest("参考图无法识别：要填 http(s) 图片链接、data URL 或 base64 图片数据。本次未提交，不扣费")
 	}
 	imageURL, err := uploadXinMengReferenceImage(ctx, bytes.NewReader(content))
 	if err != nil {
@@ -208,7 +255,7 @@ func xinMengReferenceImageURL(ctx context.Context, value string) (string, error)
 
 func xinMengReferenceImageError(err error) error {
 	if errors.Is(err, service.ErrUnsupportedReferenceImage) {
-		return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		return xinMengBadRequest("参考图只支持 PNG、JPEG、WebP 或 GIF。本次未提交，不扣费")
 	}
 	return fmt.Errorf("failed to store reference image: %w", err)
 }
