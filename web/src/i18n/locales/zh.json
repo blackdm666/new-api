@@ -5367,6 +5367,7 @@
     "Remaining quota units": "剩余配额单位",
     "Remaining:": "剩余：",
     "Remark": "备注",
+    "The remark will be written on the invoice": "备注内容会写入发票中",
     "Remind me once when my balance drops below the threshold": "余额低于阈值时提醒我一次",
     "Remind users through their chosen notification method when their balance drops below the threshold": "用户余额低于阈值时，通过其选择的通知方式提醒",
     "Reminder threshold": "提醒阈值",

@@ -586,6 +586,7 @@ function InvoiceRequestForm(props: InvoiceRequestFormProps) {
               value={remark}
               maxLength={2000}
               onChange={(event) => setRemark(event.target.value)}
+              placeholder={t('The remark will be written on the invoice')}
               rows={3}
             />
           </InvoiceFormField>

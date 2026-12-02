@@ -5365,6 +5365,7 @@
     "Remaining quota units": "Đơn vị hạn ngạch còn lại",
     "Remaining:": "Còn lại:",
     "Remark": "Nhận xét",
+    "The remark will be written on the invoice": "Nội dung ghi chú sẽ được ghi vào hóa đơn",
     "Remind me once when my balance drops below the threshold": "Nhắc tôi một lần khi số dư giảm xuống dưới ngưỡng",
     "Remind users through their chosen notification method when their balance drops below the threshold": "Nhắc người dùng qua phương thức thông báo họ đã chọn khi số dư giảm xuống dưới ngưỡng",
     "Reminder threshold": "Ngưỡng nhắc nhở",

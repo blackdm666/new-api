@@ -5365,6 +5365,7 @@
     "Remaining quota units": "残りクォータ単位",
     "Remaining:": "残り:",
     "Remark": "備考",
+    "The remark will be written on the invoice": "備考の内容は請求書に記載されます",
     "Remind me once when my balance drops below the threshold": "残高がしきい値を下回ったときに一度だけ通知します",
     "Remind users through their chosen notification method when their balance drops below the threshold": "残高がしきい値を下回ったユーザーに、そのユーザーが選んだ通知方法でお知らせします",
     "Reminder threshold": "通知しきい値",
