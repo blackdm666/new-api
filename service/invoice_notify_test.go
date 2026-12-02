@@ -78,9 +78,11 @@ func assertRenderedInvoiceEmail(t *testing.T, delivery *model.InvoiceNotificatio
 
 func TestBuildInvoiceRequestCreatedNotificationsRendersAdminTemplate(t *testing.T) {
 	withInvoiceNotificationTestSettings(t)
-	deliveries, err := BuildInvoiceRequestCreatedNotifications(
-		testInvoiceNotificationRequest(model.InvoiceStatusPending),
-	)
+	request := testInvoiceNotificationRequest(model.InvoiceStatusPending)
+	request.BankName = "招商银行上海分行"
+	request.BankAccount = "6214000012345678"
+	request.Remark = "项目名称：技术服务费\n合同号 HT-001 & <加急>"
+	deliveries, err := BuildInvoiceRequestCreatedNotifications(request)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 2)
 	assert.Equal(t, "billing@example.com", deliveries[0].Recipient)
@@ -90,6 +92,12 @@ func TestBuildInvoiceRequestCreatedNotificationsRendersAdminTemplate(t *testing.
 		assert.Contains(t, delivery.Subject, "新发票申请 #42")
 		assert.Contains(t, delivery.Body, "alice 提交了一份新的发票申请")
 		assert.Contains(t, delivery.Body, "https://88api.ai/admin-invoices/42")
+		assert.Contains(t, delivery.Body, "开户银行")
+		assert.Contains(t, delivery.Body, "6214000012345678")
+		assert.Contains(t, delivery.Body, "备注")
+		assert.Contains(t, delivery.Body, "项目名称：技术服务费<br/>合同号 HT-001 &amp; &lt;加急&gt;")
+		assert.NotContains(t, delivery.Body, "<加急>")
+		assert.NotContains(t, delivery.Body, "地址", "empty fields stay out of the table")
 		assertRenderedInvoiceEmail(t, delivery)
 	}
 }

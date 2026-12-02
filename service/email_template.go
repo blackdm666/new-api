@@ -274,6 +274,7 @@ func applyInvoiceTemplatePreviewSamples(key string, lang string, vars map[string
 
 	switch key {
 	case constant.EmailTemplateKeyInvoiceRequestAdmin:
+		rows = append(rows, common.EmailTemplateRow{Label: invoiceEmailText(lang, "invoice.email.label.remark"), Value: "HT-2026-001"})
 		vars["email_subject"] = invoiceEmailText(lang, "invoice.email.admin.created.subject", map[string]any{"ID": 1024, "CompanyName": companyName})
 		vars["heading"] = invoiceEmailText(lang, "invoice.email.admin.created.heading")
 		vars["intro"] = invoiceEmailText(lang, "invoice.email.admin.created.intro", map[string]any{"Username": "alice"})
