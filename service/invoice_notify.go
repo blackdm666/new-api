@@ -68,6 +68,24 @@ func buildInvoiceRequestVars(request *model.InvoiceRequest, mode string, previou
 		{Label: invoiceEmailText(lang, "invoice.email.label.created_at"), Value: createdAt},
 		{Label: invoiceEmailText(lang, "invoice.email.label.orders"), Value: common.EscapeAndBreak(request.OrderNumbers)},
 	}
+	if admin {
+		// Finance issues the invoice from this mail, so it carries every
+		// detail the applicant filled in, including the free-form remark.
+		for _, field := range []struct{ key, value string }{
+			{"invoice.email.label.bank_name", request.BankName},
+			{"invoice.email.label.bank_account", request.BankAccount},
+			{"invoice.email.label.company_address", request.CompanyAddress},
+			{"invoice.email.label.company_phone", request.CompanyPhone},
+			{"invoice.email.label.remark", request.Remark},
+		} {
+			if value := strings.TrimSpace(field.value); value != "" {
+				rows = append(rows, common.EmailTemplateRow{
+					Label: invoiceEmailText(lang, field.key),
+					Value: common.EscapeAndBreak(value),
+				})
+			}
+		}
+	}
 	rejectionReason := ""
 	if request.Status == model.InvoiceStatusRejected {
 		rejectionReason = request.RejectionReason
