@@ -5365,6 +5365,7 @@
     "Remaining quota units": "Остаток единиц квоты",
     "Remaining:": "Осталось:",
     "Remark": "Примечания",
+    "The remark will be written on the invoice": "Текст примечания будет указан в счёте",
     "Remind me once when my balance drops below the threshold": "Напомнить один раз, когда баланс опустится ниже порога",
     "Remind users through their chosen notification method when their balance drops below the threshold": "Напоминать пользователям выбранным ими способом уведомления, когда баланс опускается ниже порога",
     "Reminder threshold": "Порог напоминания",
