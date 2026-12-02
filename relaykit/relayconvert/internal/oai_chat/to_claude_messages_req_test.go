@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaymedia "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/media"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -269,4 +271,63 @@ func TestOpenAIChatRequestToClaudeMessagesMergesAdjacentAssistantToolCalls(t *te
 			assert.Equal(t, tt.wantToolUses, toolUses)
 		})
 	}
+}
+
+func TestOpenAIChatRequestToClaudeMessagesConvertsToolResultParts(t *testing.T) {
+	const pngDataURL = "data:image/png;base64,aGVsbG8="
+	relaymedia.SetMediaResolver(relaymedia.MediaResolver{
+		GetBase64Data: func(c context.Context, source types.FileSource, reason ...string) (string, string, error) {
+			return "aGVsbG8=", "image/png", nil
+		},
+	})
+	t.Cleanup(func() { relaymedia.SetMediaResolver(relaymedia.MediaResolver{}) })
+
+	toolCall := []dto.ToolCallRequest{{ID: "call_a", Type: "function", Function: dto.FunctionRequest{Name: "screenshot", Arguments: `{}`}}}
+	assistant := dto.Message{Role: "assistant"}
+	assistant.SetToolCalls(toolCall)
+
+	maxTokens := uint(16)
+	got, err := OpenAIChatRequestToClaudeMessages(context.Background(), nil, dto.GeneralOpenAIRequest{
+		Model:     "claude-test",
+		MaxTokens: &maxTokens,
+		Messages: []dto.Message{
+			{Role: "user", Content: "Take a screenshot."},
+			assistant,
+			{Role: "tool", ToolCallId: "call_a", Content: []any{
+				map[string]any{"type": "text", "text": "Here it is."},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": pngDataURL}},
+			}},
+		},
+	})
+	require.NoError(t, err)
+
+	raw, err := kitutil.Marshal(got.Messages[len(got.Messages)-1])
+	require.NoError(t, err)
+	var last struct {
+		Role    string `json:"role"`
+		Content []struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"tool_use_id"`
+			Content   []struct {
+				Type   string `json:"type"`
+				Text   string `json:"text"`
+				Source struct {
+					Type      string `json:"type"`
+					MediaType string `json:"media_type"`
+				} `json:"source"`
+			} `json:"content"`
+		} `json:"content"`
+	}
+	require.NoError(t, kitutil.Unmarshal(raw, &last))
+	assert.Equal(t, "user", last.Role)
+	require.Len(t, last.Content, 1)
+	result := last.Content[0]
+	assert.Equal(t, "tool_result", result.Type)
+	assert.Equal(t, "call_a", result.ToolUseID)
+	require.Len(t, result.Content, 2)
+	assert.Equal(t, "text", result.Content[0].Type)
+	assert.Equal(t, "Here it is.", result.Content[0].Text)
+	assert.Equal(t, "image", result.Content[1].Type)
+	assert.Equal(t, "base64", result.Content[1].Source.Type)
+	assert.Equal(t, "image/png", result.Content[1].Source.MediaType)
 }

@@ -228,6 +228,10 @@ func OpenAIChatRequestToClaudeMessages(c context.Context, info convmeta.Meta, te
 			Role: message.Role,
 		}
 		if message.Role == "tool" {
+			toolContent, err := chatToolContentToClaude(c, &message)
+			if err != nil {
+				return nil, err
+			}
 			if len(claudeMessages) > 0 && claudeMessages[len(claudeMessages)-1].Role == "user" {
 				lastClaudeMessage := claudeMessages[len(claudeMessages)-1]
 				if content, ok := lastClaudeMessage.Content.(string); ok {
@@ -241,7 +245,7 @@ func OpenAIChatRequestToClaudeMessages(c context.Context, info convmeta.Meta, te
 				lastClaudeMessage.Content = append(lastClaudeMessage.Content.([]dto.ClaudeMediaMessage), dto.ClaudeMediaMessage{
 					Type:      "tool_result",
 					ToolUseId: message.ToolCallId,
-					Content:   message.Content,
+					Content:   toolContent,
 				})
 				claudeMessages[len(claudeMessages)-1] = lastClaudeMessage
 				continue
@@ -252,7 +256,7 @@ func OpenAIChatRequestToClaudeMessages(c context.Context, info convmeta.Meta, te
 				{
 					Type:      "tool_result",
 					ToolUseId: message.ToolCallId,
-					Content:   message.Content,
+					Content:   toolContent,
 				},
 			}
 		} else if message.IsStringContent() && message.ToolCalls == nil {
@@ -262,44 +266,9 @@ func OpenAIChatRequestToClaudeMessages(c context.Context, info convmeta.Meta, te
 			}
 			claudeMessage.Content = text
 		} else {
-			claudeMediaMessages := make([]dto.ClaudeMediaMessage, 0)
-			for _, mediaMessage := range message.ParseContent() {
-				switch mediaMessage.Type {
-				case "text":
-					if mediaMessage.Text != "" {
-						claudeMediaMessages = append(claudeMediaMessages, dto.ClaudeMediaMessage{
-							Type: "text",
-							Text: kitutil.GetPointer[string](mediaMessage.Text),
-						})
-					}
-				default:
-					source := mediaMessage.ToFileSource()
-					if source == nil {
-						continue
-					}
-					// Claude content blocks carry images, PDF documents, and text
-					// documents; audio and video have no Claude block.
-					reason := fmt.Sprintf("Claude Messages cannot carry %s content", mediaMessage.Type)
-					var block dto.ClaudeMediaMessage
-					if mediaMessage.Type != dto.ContentTypeInputAudio && mediaMessage.Type != dto.ContentTypeVideoUrl {
-						base64Data, mimeType, err := relaymedia.ResolveBase64Data(c, source, "formatting image for Claude")
-						if err != nil {
-							return nil, fmt.Errorf("get file data failed: %s", err.Error())
-						}
-						block, reason = sharedclaude.MediaBlock(base64Data, mimeType, mediaMessage.Type == dto.ContentTypeImageURL)
-					}
-					if reason != "" {
-						convdiag.Add(c, types.ConversionDiagnostic{
-							Code:     "unsupported_media_type",
-							Path:     "messages.content",
-							Message:  reason + "; the part was omitted",
-							Severity: types.ConversionDiagnosticError,
-						})
-						continue
-					}
-					claudeMediaMessages = append(claudeMediaMessages, block)
-					continue
-				}
+			claudeMediaMessages, err := chatPartsToClaudeBlocks(c, message.ParseContent())
+			if err != nil {
+				return nil, err
 			}
 
 			if message.ToolCalls != nil {
@@ -342,6 +311,74 @@ func OpenAIChatRequestToClaudeMessages(c context.Context, info convmeta.Meta, te
 		return nil, sharedclaude.ErrMissingMaxTokens
 	}
 	return &claudeRequest, nil
+}
+
+// chatPartsToClaudeBlocks maps Chat Completions content parts onto Claude
+// content blocks: text stays text, images and PDFs become image/document
+// blocks, and parts Claude cannot carry are dropped with a diagnostic.
+func chatPartsToClaudeBlocks(c context.Context, parts []dto.MediaContent) ([]dto.ClaudeMediaMessage, error) {
+	claudeMediaMessages := make([]dto.ClaudeMediaMessage, 0)
+	for _, mediaMessage := range parts {
+		switch mediaMessage.Type {
+		case "text":
+			if mediaMessage.Text != "" {
+				claudeMediaMessages = append(claudeMediaMessages, dto.ClaudeMediaMessage{
+					Type: "text",
+					Text: kitutil.GetPointer[string](mediaMessage.Text),
+				})
+			}
+		default:
+			source := mediaMessage.ToFileSource()
+			if source == nil {
+				continue
+			}
+			// Claude content blocks carry images, PDF documents, and text
+			// documents; audio and video have no Claude block.
+			reason := fmt.Sprintf("Claude Messages cannot carry %s content", mediaMessage.Type)
+			var block dto.ClaudeMediaMessage
+			if mediaMessage.Type != dto.ContentTypeInputAudio && mediaMessage.Type != dto.ContentTypeVideoUrl {
+				base64Data, mimeType, err := relaymedia.ResolveBase64Data(c, source, "formatting image for Claude")
+				if err != nil {
+					return nil, fmt.Errorf("get file data failed: %s", err.Error())
+				}
+				block, reason = sharedclaude.MediaBlock(base64Data, mimeType, mediaMessage.Type == dto.ContentTypeImageURL)
+			}
+			if reason != "" {
+				convdiag.Add(c, types.ConversionDiagnostic{
+					Code:     "unsupported_media_type",
+					Path:     "messages.content",
+					Message:  reason + "; the part was omitted",
+					Severity: types.ConversionDiagnosticError,
+				})
+				continue
+			}
+			claudeMediaMessages = append(claudeMediaMessages, block)
+			continue
+		}
+	}
+	return claudeMediaMessages, nil
+}
+
+// chatToolContentToClaude maps a tool message's content onto tool_result
+// content. A plain string passes through; a content-part array is converted
+// part by part, because tool_result only accepts Claude blocks and rejects
+// Chat Completions parts such as image_url as-is.
+func chatToolContentToClaude(c context.Context, message *dto.Message) (any, error) {
+	if message.Content == nil || message.IsStringContent() {
+		return message.Content, nil
+	}
+	parts := message.ParseContent()
+	if len(parts) == 0 {
+		return message.StringContent(), nil
+	}
+	blocks, err := chatPartsToClaudeBlocks(c, parts)
+	if err != nil {
+		return nil, err
+	}
+	if len(blocks) == 0 {
+		return "", nil
+	}
+	return blocks, nil
 }
 
 func parseClaudeStopSequences(stop any) []string {
