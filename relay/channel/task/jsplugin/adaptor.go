@@ -694,12 +694,12 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		return nil, nil
 	}
 	if text, ok := descriptor.Body.(string); ok {
-		return strings.NewReader(text), nil
+		return bytes.NewReader(signTaskMediaURLs(c, info, []byte(text))), nil
 	}
 	value := descriptor.Body
 	if descriptor.BodyText != nil {
 		if !bytes.Contains(descriptor.BodyText, []byte(`"__fileRef":`)) {
-			return bytes.NewReader(descriptor.BodyText), nil
+			return bytes.NewReader(signTaskMediaURLs(c, info, descriptor.BodyText)), nil
 		}
 		// File placeholders resolve only in the decoded value, which writes
 		// the members sorted; uploads carry no client JSON order to keep.
@@ -715,7 +715,25 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, err
 	}
-	return bytes.NewReader(body), nil
+	return bytes.NewReader(signTaskMediaURLs(c, info, body)), nil
+}
+
+// signTaskMediaURLs swaps our public reference media URLs in a JSON submit
+// body for short-lived signed storage URLs on channels listed in
+// TaskReferenceMediaSignedChannelIDs. Any failure keeps the original body.
+func signTaskMediaURLs(c *gin.Context, info *relaycommon.RelayInfo, body []byte) []byte {
+	if info == nil || !setting.IsTaskReferenceMediaSignedChannel(info.ChannelId) {
+		return body
+	}
+	signed, count, err := service.SignTaskMediaURLsInJSON(c.Request.Context(), body)
+	if err != nil {
+		logger.LogWarn(c, fmt.Sprintf("sign reference media for channel %d: %v", info.ChannelId, err))
+		return body
+	}
+	if count > 0 {
+		logger.LogInfo(c, fmt.Sprintf("signed %d reference media URLs for channel %d", count, info.ChannelId))
+	}
+	return signed
 }
 
 func maxInlineFileBytes() int64 {

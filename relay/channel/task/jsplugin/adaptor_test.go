@@ -3268,3 +3268,56 @@ func TestTaskAdaptorChainsSunoBatchFetchThroughNewAPIUpstream(t *testing.T) {
 	assert.Equal(t, "SUCCESS", results["task_up_public"].TaskInfo.Status)
 	assert.Equal(t, []string{"POST /suno/submit/MUSIC", "POST /suno/fetch"}, seen)
 }
+
+func TestTaskAdaptorSignsPublicReferenceMediaForListedChannels(t *testing.T) {
+	t.Setenv("TASK_MEDIA_PUBLIC_ENABLED", "true")
+	t.Setenv("TASK_MEDIA_PUBLIC_BASE_URL", "https://assets.example.com/media")
+	t.Setenv("TASK_VIDEO_CACHE_ENDPOINT", "https://acct.r2.example.com")
+	t.Setenv("TASK_VIDEO_CACHE_BUCKET", "videos")
+	t.Setenv("TASK_VIDEO_CACHE_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("TASK_VIDEO_CACHE_ACCESS_KEY_SECRET", "test-secret-key")
+	common.OptionMapRWMutex.Lock()
+	previousMap := common.OptionMap
+	common.OptionMap = map[string]string{setting.TaskReferenceMediaSignedChannelIDsKey: "[268]"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousMap
+		common.OptionMapRWMutex.Unlock()
+	})
+	const publicURL = "https://assets.example.com/media/reference-media/0b6f2f5e-2f42-4a8e-9d0e-6a1d3c5b7e90.png"
+	source := `
+export const meta = {apiVersion:1,key:"signed-media",name:"Signed media",version:"1.0.0",author:{name:"Test"},models:["m"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx) { return {url:ctx.baseUrl+"/submit",headers:{"Content-Type":"application/json"},body:{model:"m",seed:4294967295,content:[{type:"image_url",image_url:{url:"` + publicURL + `"},role:"reference_image"},{type:"image_url",image_url:{url:"https://cdn.example.com/a.png"}}]}}; }
+export function parseSubmitResponse(ctx,r){return {taskId:"1"}} export function buildQueryRequest(){return {url:"https://example.com"}} export function parseTaskResult(){return {status:"SUCCESS"}}
+`
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+
+	build := func(channelID int) string {
+		adaptor := New(plugin)
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channelID, ChannelBaseUrl: "https://provider.example"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+		adaptor.Init(info)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{}`))
+		c.Set("task_request", relaycommon.TaskSubmitReq{Prompt: "p"})
+		body, err := adaptor.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		raw, err := io.ReadAll(body)
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	signed := build(268)
+	assert.NotContains(t, signed, publicURL)
+	assert.Contains(t, signed, `"url":"https://acct.r2.example.com/videos/reference-media/0b6f2f5e-2f42-4a8e-9d0e-6a1d3c5b7e90.png?`)
+	assert.Contains(t, signed, "X-Amz-Signature=")
+	assert.Contains(t, signed, "X-Amz-Expires=86400")
+	assert.Contains(t, signed, "x-id=GetObject")
+	assert.Contains(t, signed, `"url":"https://cdn.example.com/a.png"`)
+	assert.Contains(t, signed, `"seed":4294967295`)
+
+	unlisted := build(280)
+	assert.Contains(t, unlisted, `"url":"`+publicURL+`"`)
+	assert.NotContains(t, unlisted, "X-Amz-Signature")
+}
