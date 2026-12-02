@@ -183,6 +183,23 @@ func TestTaskVideoWorkerEligibilityKeepsPrivateAndSpecialAuthOnVPS(t *testing.T)
 	))
 }
 
+func TestTaskVideoWorkerEligibilitySkipsBypassHosts(t *testing.T) {
+	useTaskVideoWorkerConfig(t)
+	task := &model.Task{TaskID: "task_bypass_123", Platform: constant.TaskPlatform("63")}
+
+	assert.False(t, taskVideoWorkerEligible(task, "https://oss.aifanxing.cn/x/out/0.mp4?X-Amz-Expires=86400"))
+	assert.False(t, taskVideoWorkerEligible(task, "https://OSS.aifanxing.cn./x/out/0.mp4"))
+	assert.True(t, taskVideoWorkerEligible(task, "https://media.provider.example/result.mp4"))
+
+	t.Setenv("TASK_VIDEO_WORKER_BYPASS_HOSTS", " provider.example , other.example")
+	assert.False(t, taskVideoWorkerEligible(task, "https://media.provider.example/result.mp4"))
+	assert.True(t, taskVideoWorkerEligible(task, "https://oss.aifanxing.cn/x/out/0.mp4"))
+	assert.True(t, taskVideoWorkerEligible(task, "https://notprovider.example/result.mp4"))
+
+	t.Setenv("TASK_VIDEO_WORKER_BYPASS_HOSTS", "none")
+	assert.True(t, taskVideoWorkerEligible(task, "https://oss.aifanxing.cn/x/out/0.mp4"))
+}
+
 func TestTaskVideoWorkerRequiresHTTPSAndCompleteConfiguration(t *testing.T) {
 	t.Setenv("TASK_VIDEO_WORKER_ENABLED", "true")
 	t.Setenv("TASK_VIDEO_WORKER_URL", "http://worker.example/transfer")
