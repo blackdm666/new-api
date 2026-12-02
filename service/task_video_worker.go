@@ -31,8 +31,9 @@ const (
 	maxTaskVideoWorkerBytes       = int64(5*1024*1024*1024 - 5*1024*1024)
 	// Hosts whose videos the Worker cannot fetch quickly. oss.aifanxing.cn
 	// geo-routes non-China clients (including Cloudflare) to a congested relay,
-	// while the VPS reaches its China origin directly.
-	defaultTaskVideoWorkerBypassHosts = "oss.aifanxing.cn"
+	// while the VPS reaches its China origin directly. api.ll2.cn serves
+	// results only with the channel key, which the Worker never receives.
+	defaultTaskVideoWorkerBypassHosts = "oss.aifanxing.cn,api.ll2.cn"
 )
 
 type taskVideoWorkerRequest struct {

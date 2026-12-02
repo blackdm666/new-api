@@ -189,6 +189,7 @@ func TestTaskVideoWorkerEligibilitySkipsBypassHosts(t *testing.T) {
 
 	assert.False(t, taskVideoWorkerEligible(task, "https://oss.aifanxing.cn/x/out/0.mp4?X-Amz-Expires=86400"))
 	assert.False(t, taskVideoWorkerEligible(task, "https://OSS.aifanxing.cn./x/out/0.mp4"))
+	assert.False(t, taskVideoWorkerEligible(task, "https://api.ll2.cn/v1/tasks/task_1/artifacts/video/content"))
 	assert.True(t, taskVideoWorkerEligible(task, "https://media.provider.example/result.mp4"))
 
 	t.Setenv("TASK_VIDEO_WORKER_BYPASS_HOSTS", " provider.example , other.example")
