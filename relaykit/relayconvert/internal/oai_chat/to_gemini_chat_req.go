@@ -191,10 +191,24 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 
 	toolCallIDs := make(map[string]string)
 	var systemContent []string
+	// Images and files returned by tools go into the same user turn, after all of
+	// that turn's functionResponse parts.
+	var pendingToolMedia []dto.GeminiPart
+	flushToolMedia := func() {
+		if len(pendingToolMedia) == 0 {
+			return
+		}
+		last := &geminiRequest.Contents[len(geminiRequest.Contents)-1]
+		last.Parts = append(last.Parts, pendingToolMedia...)
+		pendingToolMedia = nil
+	}
 	for _, message := range textRequest.Messages {
 		if message.Role == "system" || message.Role == "developer" {
 			systemContent = append(systemContent, message.StringContent())
 			continue
+		}
+		if message.Role != "tool" && message.Role != "function" {
+			flushToolMedia()
 		}
 		if message.Role == "tool" || message.Role == "function" {
 			if len(geminiRequest.Contents) == 0 || geminiRequest.Contents[len(geminiRequest.Contents)-1].Role == "model" {
@@ -236,6 +250,11 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 			*parts = append(*parts, dto.GeminiPart{
 				FunctionResponse: functionResp,
 			})
+			mediaParts, err := chatToolMediaToGeminiParts(c, message)
+			if err != nil {
+				return nil, err
+			}
+			pendingToolMedia = append(pendingToolMedia, mediaParts...)
 			continue
 		}
 
@@ -360,6 +379,8 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 		}
 	}
 
+	flushToolMedia()
+
 	if len(systemContent) > 0 {
 		geminiRequest.SystemInstructions = &dto.GeminiChatContent{
 			Parts: []dto.GeminiPart{
@@ -371,4 +392,36 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 	}
 
 	return &geminiRequest, nil
+}
+
+// chatToolMediaToGeminiParts resolves the images and files in a chat tool result
+// into inline data parts; the functionResponse itself only carries the text.
+func chatToolMediaToGeminiParts(c context.Context, message dto.Message) ([]dto.GeminiPart, error) {
+	if message.Content == nil || message.IsStringContent() {
+		return nil, nil
+	}
+	var parts []dto.GeminiPart
+	for _, part := range message.ParseContent() {
+		if part.Type != dto.ContentTypeImageURL && part.Type != dto.ContentTypeFile {
+			continue
+		}
+		source := part.ToFileSource()
+		if source == nil {
+			continue
+		}
+		base64Data, mimeType, err := relaymedia.ResolveBase64Data(c, source, "formatting tool result media for Gemini")
+		if err != nil {
+			return nil, fmt.Errorf("get file data from '%s' failed: %w", source.GetIdentifier(), err)
+		}
+		if !sharedgemini.IsSupportedMimeType(mimeType) {
+			return nil, fmt.Errorf("mime type is not supported by Gemini: '%s', url: '%s', supported types are: %v", mimeType, source.GetIdentifier(), sharedgemini.SupportedMimeTypesList())
+		}
+		parts = append(parts, dto.GeminiPart{
+			InlineData: &dto.GeminiInlineData{
+				MimeType: mimeType,
+				Data:     base64Data,
+			},
+		})
+	}
+	return parts, nil
 }
