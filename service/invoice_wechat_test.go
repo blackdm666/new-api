@@ -792,12 +792,22 @@ func TestIssueInvoiceHongKongBill(t *testing.T) {
 
 	applicant := &model.User{Username: "harbour", Email: "accounts@harbour.example", AffCode: "harbour", Status: common.UserStatusEnabled}
 	require.NoError(t, model.DB.Create(applicant).Error)
-	// 24 orders of ¥875 run past the first page.
+	// 24 orders of ¥875 run past the first page: the first 12 were charged
+	// HKD 1,031.00 by Alipay Global, the rest are converted at 1.1783.
+	fake := withInvoiceHongKongCurrencyServers(t, "1.1783")
 	orders := make([]*model.TopUp, 24)
 	for index := range orders {
+		method := "88fkstripe"
+		if index < 12 {
+			method = paymentMethodAlipayGlobal
+		}
 		orders[index] = &model.TopUp{
+			PaymentMethod: method, PaymentProvider: model.PaymentProviderEpay,
 			Id: index + 1, UserId: applicant.Id, Money: 875, TradeNo: fmt.Sprintf("USR%dNOHK%03d", applicant.Id, index+1),
 			CompleteTime: time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC).Unix(), Status: common.TopUpStatusSuccess,
+		}
+		if index < 12 {
+			fake.charged[orders[index].TradeNo] = 103100
 		}
 	}
 	request := &model.InvoiceRequest{
@@ -807,7 +817,9 @@ func TestIssueInvoiceHongKongBill(t *testing.T) {
 	}
 	require.NoError(t, model.DB.Create(request).Error)
 
-	content, number, err := RenderInvoiceHongKongBill(request, orders, time.Date(2026, 10, 27, 20, 0, 0, 0, time.UTC))
+	lines, err := invoiceHongKongBillLines(context.Background(), orders)
+	require.NoError(t, err)
+	content, number, err := RenderInvoiceHongKongBill(request, lines, time.Date(2026, 10, 27, 20, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	assert.Equal(t, fmt.Sprintf("88API-HK-20261028-%06d", request.Id), number, "the bill is dated in Hong Kong time")
 	reader, err := pdf.NewReader(bytes.NewReader(content), int64(len(content)))
@@ -819,11 +831,14 @@ func TestIssueInvoiceHongKongBill(t *testing.T) {
 	require.NoError(t, err)
 	for _, want := range []string{
 		number, "2026-10-28", "DAYFOLD HK LIMITED", "78129797", "CENTRAL PLAZA", "Harbour Trading Limited",
-		"CNY 875.00", "CNY 21,000.00", orders[0].TradeNo, orders[23].TradeNo,
+		"HKD 1,031.00", "HKD 1,031.01", "HKD 24,744.12", orders[0].TradeNo, orders[23].TradeNo,
+		"1 CNY = 1.1783 HKD", "CNY 875.00",
 	} {
 		assert.Contains(t, string(text), want)
 	}
-	_, _, err = RenderInvoiceHongKongBill(&model.InvoiceRequest{Region: model.InvoiceRegionMainland}, orders, time.Now())
+	assert.NotContains(t, string(text), "CNY 21,000.00", "the bill is in HKD")
+	assert.Equal(t, []string{"2026-10-27"}, fake.rateDays(), "one rate lookup per payment day")
+	_, _, err = RenderInvoiceHongKongBill(&model.InvoiceRequest{Region: model.InvoiceRegionMainland}, lines, time.Now())
 	assert.Error(t, err, "mainland requests get a VAT e-invoice from finance")
 
 	issued, err := IssueInvoiceHongKongBill(context.Background(), request, orders)
@@ -848,6 +863,7 @@ func TestIssueInvoiceHongKongBill(t *testing.T) {
 		"开票类型：帳單 INVOICE（中国香港）\n"+
 		"收件人：海港貿易有限公司 Harbour Trading Limited\n"+
 		"开票金额：¥21,000.00\n"+
+		"帳單金额：HKD 24,744.12\n"+
 		"帳單文件："+files[0].FileName+"\n"+
 		"系统已生成帳單并发给用户，无需人工开具。", messages[0]["content"])
 

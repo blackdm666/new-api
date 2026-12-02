@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/invoicebill"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -34,8 +33,8 @@ func InvoiceHongKongBillNumber(request *model.InvoiceRequest, issuedAt time.Time
 
 // RenderInvoiceHongKongBill lays out the bill for a Hong Kong request: the
 // issuer from the settings, the applicant's name as recipient, one line per
-// top-up order, in CNY and without tax.
-func RenderInvoiceHongKongBill(request *model.InvoiceRequest, orders []*model.TopUp, issuedAt time.Time) ([]byte, string, error) {
+// top-up order, in HKD and without tax.
+func RenderInvoiceHongKongBill(request *model.InvoiceRequest, lines []invoiceHongKongBillLine, issuedAt time.Time) ([]byte, string, error) {
 	if request == nil || request.Region != model.InvoiceRegionHongKong {
 		return nil, "", errors.New("not a Hong Kong invoice request")
 	}
@@ -52,32 +51,33 @@ func RenderInvoiceHongKongBill(request *model.InvoiceRequest, orders []*model.To
 			issuer = append(issuer, field)
 		}
 	}
-	items := make([]invoicebill.Item, 0, len(orders))
-	for _, order := range orders {
-		cents := decimal.NewFromFloat(order.Money).Shift(2).Round(0).IntPart()
-		paidAt := order.CompleteTime
-		if paidAt == 0 {
-			paidAt = order.CreateTime
+	items := make([]invoicebill.Item, 0, len(lines))
+	var total int64
+	for _, line := range lines {
+		detail := fmt.Sprintf("訂單 %s · %s", line.Order.TradeNo,
+			time.Unix(invoiceOrderPaidAt(line.Order), 0).In(invoiceHongKongBillLocation).Format("2006-01-02"))
+		if line.Note != "" {
+			detail += " · " + line.Note
 		}
 		items = append(items, invoicebill.Item{
 			Description: "88API 平台 API 服務費（帳戶預充值）",
-			Detail: fmt.Sprintf("訂單 %s · %s", order.TradeNo,
-				time.Unix(paidAt, 0).In(invoiceHongKongBillLocation).Format("2006-01-02")),
+			Detail:      detail,
 			Quantity:    1,
-			UnitCents:   cents,
-			AmountCents: cents,
+			UnitCents:   line.Cents,
+			AmountCents: line.Cents,
 		})
+		total += line.Cents
 	}
 	content, err := invoicebill.Render(invoicebill.Bill{
 		Number:        number,
 		IssueDate:     date,
 		DueDate:       date,
-		Currency:      "CNY",
+		Currency:      invoiceHongKongBillCurrency,
 		IssuerHeading: "88API",
 		Issuer:        issuer,
 		Recipient:     []invoicebill.Field{{Label: "名稱", Value: request.CompanyName}},
 		Items:         items,
-		TotalCents:    invoiceTotalCents(request),
+		TotalCents:    total,
 		Footer:        "本帳單由 88API 系統生成",
 		CreatedAt:     issuedAt,
 	})
@@ -91,8 +91,16 @@ func RenderInvoiceHongKongBill(request *model.InvoiceRequest, orders []*model.To
 // attaches it and marks the request issued: the applicant is emailed as for a
 // manual issue and the finance group is told the bill went out on its own.
 func IssueInvoiceHongKongBill(ctx context.Context, request *model.InvoiceRequest, orders []*model.TopUp) (*model.InvoiceRequest, error) {
+	lines, err := invoiceHongKongBillLines(ctx, orders)
+	if err != nil {
+		return nil, err
+	}
+	var billTotal int64
+	for _, line := range lines {
+		billTotal += line.Cents
+	}
 	issuedAt := time.Now()
-	content, number, err := RenderInvoiceHongKongBill(request, orders, issuedAt)
+	content, number, err := RenderInvoiceHongKongBill(request, lines, issuedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +133,7 @@ func IssueInvoiceHongKongBill(ctx context.Context, request *model.InvoiceRequest
 				return deliveries, nil
 			}
 			return append(deliveries, newInvoiceWechatDelivery(
-				updated, "issued", fmt.Sprintf("帳單已自动开具 #%d", updated.Id), buildInvoiceWechatAutoBilledText(updated, fileName),
+				updated, "issued", fmt.Sprintf("帳單已自动开具 #%d", updated.Id), buildInvoiceWechatAutoBilledText(updated, fileName, billTotal),
 			)), nil
 		})
 	if err != nil {
