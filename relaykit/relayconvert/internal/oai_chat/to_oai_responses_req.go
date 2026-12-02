@@ -124,6 +124,9 @@ func ChatCompletionsRequestToResponsesRequest(ctx context.Context, req *dto.Gene
 				continue
 			}
 
+			if mediaOutput := chatToolMediaOutputToResponses(msg); mediaOutput != nil {
+				output = mediaOutput
+			}
 			inputItems = append(inputItems, map[string]any{
 				"type":    "function_call_output",
 				"call_id": callID,
@@ -231,35 +234,14 @@ func ChatCompletionsRequestToResponsesRequest(ctx context.Context, req *dto.Gene
 					"text": part.Text,
 				})
 			case dto.ContentTypeImageURL:
-				var sourceDetail string
-				if img := part.GetImageMedia(); img != nil {
-					sourceDetail = img.Detail
-				}
-				contentParts = append(contentParts, map[string]any{
-					"type":      "input_image",
-					"image_url": normalizeChatImageURLToString(part.ImageUrl),
-					"detail":    relaymedia.ResponsesImageDetail(sourceDetail),
-				})
+				contentParts = append(contentParts, chatImagePartToResponsesInputImage(part))
 			case dto.ContentTypeInputAudio:
 				contentParts = append(contentParts, map[string]any{
 					"type":        "input_audio",
 					"input_audio": part.InputAudio,
 				})
 			case dto.ContentTypeFile:
-				// Responses carries the file fields on the input_file part itself.
-				inputFile := map[string]any{"type": "input_file"}
-				if file := part.GetFile(); file != nil {
-					if file.FileName != "" {
-						inputFile["filename"] = file.FileName
-					}
-					if file.FileData != "" {
-						inputFile["file_data"] = file.FileData
-					}
-					if file.FileId != "" {
-						inputFile["file_id"] = file.FileId
-					}
-				}
-				contentParts = append(contentParts, inputFile)
+				contentParts = append(contentParts, chatFilePartToResponsesInputFile(part))
 			case dto.ContentTypeVideoUrl:
 				contentParts = append(contentParts, map[string]any{
 					"type":      "input_video",
@@ -443,4 +425,65 @@ func ChatCompletionsRequestToResponsesRequest(ctx context.Context, req *dto.Gene
 	}
 
 	return out, nil
+}
+
+func chatImagePartToResponsesInputImage(part dto.MediaContent) map[string]any {
+	var sourceDetail string
+	if img := part.GetImageMedia(); img != nil {
+		sourceDetail = img.Detail
+	}
+	return map[string]any{
+		"type":      "input_image",
+		"image_url": normalizeChatImageURLToString(part.ImageUrl),
+		"detail":    relaymedia.ResponsesImageDetail(sourceDetail),
+	}
+}
+
+// chatFilePartToResponsesInputFile carries the file fields on the input_file part itself.
+func chatFilePartToResponsesInputFile(part dto.MediaContent) map[string]any {
+	inputFile := map[string]any{"type": "input_file"}
+	if file := part.GetFile(); file != nil {
+		if file.FileName != "" {
+			inputFile["filename"] = file.FileName
+		}
+		if file.FileData != "" {
+			inputFile["file_data"] = file.FileData
+		}
+		if file.FileId != "" {
+			inputFile["file_id"] = file.FileId
+		}
+	}
+	return inputFile
+}
+
+// chatToolMediaOutputToResponses turns a chat tool result that carries images or
+// files into a Responses function_call_output list, so the model receives the
+// media instead of its serialized JSON. It returns nil when the result has no
+// image or file, or has a part type the output list cannot carry; callers then
+// keep the legacy string output.
+func chatToolMediaOutputToResponses(msg dto.Message) []map[string]any {
+	if msg.Content == nil || msg.IsStringContent() {
+		return nil
+	}
+	parts := msg.ParseContent()
+	items := make([]map[string]any, 0, len(parts))
+	hasMedia := false
+	for _, part := range parts {
+		switch part.Type {
+		case dto.ContentTypeText:
+			items = append(items, map[string]any{"type": "input_text", "text": part.Text})
+		case dto.ContentTypeImageURL:
+			hasMedia = true
+			items = append(items, chatImagePartToResponsesInputImage(part))
+		case dto.ContentTypeFile:
+			hasMedia = true
+			items = append(items, chatFilePartToResponsesInputFile(part))
+		default:
+			return nil
+		}
+	}
+	if !hasMedia {
+		return nil
+	}
+	return items
 }

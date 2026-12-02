@@ -207,3 +207,48 @@ func assistantMessageWithTool(content string, id string, name string, args strin
 	})
 	return msg
 }
+
+func TestChatCompletionsRequestToResponsesRequestToolResultMedia(t *testing.T) {
+	assistant := dto.Message{Role: "assistant"}
+	assistant.SetToolCalls([]dto.ToolCallRequest{{ID: "call_1", Type: "function", Function: dto.FunctionRequest{Name: "screenshot", Arguments: `{}`}}})
+
+	convert := func(t *testing.T, content any) []byte {
+		t.Helper()
+		got, err := ChatCompletionsRequestToResponsesRequest(context.Background(), &dto.GeneralOpenAIRequest{
+			Model: "gpt-test",
+			Messages: []dto.Message{
+				{Role: "user", Content: "Take a screenshot."},
+				assistant,
+				{Role: "tool", ToolCallId: "call_1", Content: content},
+			},
+		})
+		require.NoError(t, err)
+		return got.Input
+	}
+
+	t.Run("image becomes input_image", func(t *testing.T) {
+		input := convert(t, []any{
+			map[string]any{"type": "text", "text": "Here it is."},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,aGVsbG8=", "detail": "high"}},
+		})
+		output := gjson.GetBytes(input, `#(type=="function_call_output").output`)
+		require.True(t, output.IsArray(), output.Raw)
+		assert.Equal(t, "input_text", output.Get("0.type").String())
+		assert.Equal(t, "Here it is.", output.Get("0.text").String())
+		assert.Equal(t, "input_image", output.Get("1.type").String())
+		assert.Equal(t, "data:image/png;base64,aGVsbG8=", output.Get("1.image_url").String())
+		assert.Equal(t, "high", output.Get("1.detail").String())
+	})
+
+	t.Run("string result stays a string", func(t *testing.T) {
+		output := gjson.GetBytes(convert(t, "plain"), `#(type=="function_call_output").output`)
+		assert.Equal(t, gjson.String, output.Type)
+		assert.Equal(t, "plain", output.String())
+	})
+
+	t.Run("text-only parts keep the legacy string", func(t *testing.T) {
+		output := gjson.GetBytes(convert(t, []any{map[string]any{"type": "text", "text": "only text"}}), `#(type=="function_call_output").output`)
+		assert.Equal(t, gjson.String, output.Type)
+		assert.Contains(t, output.String(), "only text")
+	})
+}
