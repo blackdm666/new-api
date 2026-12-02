@@ -29,6 +29,10 @@ const (
 	maxTaskVideoWorkerTimeout     = 90 * time.Second
 	maxTaskVideoWorkerResponse    = int64(64 * 1024)
 	maxTaskVideoWorkerBytes       = int64(5*1024*1024*1024 - 5*1024*1024)
+	// Hosts whose videos the Worker cannot fetch quickly. oss.aifanxing.cn
+	// geo-routes non-China clients (including Cloudflare) to a congested relay,
+	// while the VPS reaches its China origin directly.
+	defaultTaskVideoWorkerBypassHosts = "oss.aifanxing.cn"
 )
 
 type taskVideoWorkerRequest struct {
@@ -94,6 +98,14 @@ func taskVideoWorkerEligible(task *model.Task, resultURL string) bool {
 	}
 	if !isBrowserRoutableVideoHost(parsed.Hostname()) || isCloudflareR2URL(parsed) || taskVideoURLContainsProviderCredential(parsed) {
 		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	bypassHosts := common.GetEnvOrDefaultString("TASK_VIDEO_WORKER_BYPASS_HOSTS", defaultTaskVideoWorkerBypassHosts)
+	for bypass := range strings.SplitSeq(bypassHosts, ",") {
+		bypass = strings.ToLower(strings.TrimSpace(bypass))
+		if bypass != "" && (host == bypass || strings.HasSuffix(host, "."+bypass)) {
+			return false
+		}
 	}
 	channelType, _ := strconv.Atoi(string(task.Platform))
 	switch channelType {
