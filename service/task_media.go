@@ -33,12 +33,20 @@ func TaskMediaPublicURL(key string) (string, error) {
 	if !TaskMediaPublicEnabled() || !taskMediaKeyPattern.MatchString(key) {
 		return "", errors.New("public media is unavailable")
 	}
+	base, err := taskMediaPublicBase()
+	if err != nil {
+		return "", err
+	}
+	return base + "/" + key, nil
+}
+
+func taskMediaPublicBase() (string, error) {
 	base := strings.TrimRight(common.GetEnvOrDefaultString("TASK_MEDIA_PUBLIC_BASE_URL", ""), "/")
 	parsed, err := url.Parse(base)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || strings.ContainsAny(base, "\r\n\\") {
 		return "", errors.New("public media HTTPS base URL is not configured")
 	}
-	return base + "/" + key, nil
+	return base, nil
 }
 
 func PublicTaskVideoURL(task *model.Task) (string, error) {

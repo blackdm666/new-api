@@ -63,3 +63,16 @@ func TestTaskPluginDisabledFactoryKeysBadJSONReturnsEmpty(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskReferenceMediaSignedChannel(t *testing.T) {
+	setupTaskPluginDisabledFactoryKeysTest(t)
+	assert.False(t, IsTaskReferenceMediaSignedChannel(268))
+
+	common.OptionMap[TaskReferenceMediaSignedChannelIDsKey] = "[268, 280]"
+	assert.True(t, IsTaskReferenceMediaSignedChannel(268))
+	assert.True(t, IsTaskReferenceMediaSignedChannel(280))
+	assert.False(t, IsTaskReferenceMediaSignedChannel(303))
+
+	common.OptionMap[TaskReferenceMediaSignedChannelIDsKey] = "not json"
+	assert.False(t, IsTaskReferenceMediaSignedChannel(268))
+}

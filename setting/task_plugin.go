@@ -133,3 +133,22 @@ func IsTaskPluginReferenceImageURLEnabled(key string) bool {
 	}
 	return slices.Contains(keys, key)
 }
+
+// TaskReferenceMediaSignedChannelIDsKey lists channels whose upstreams fetch
+// our public reference media slowly through the public media domain. Their
+// submit bodies carry short-lived signed object-storage URLs instead.
+const TaskReferenceMediaSignedChannelIDsKey = "TaskReferenceMediaSignedChannelIDs"
+
+func IsTaskReferenceMediaSignedChannel(channelID int) bool {
+	common.OptionMapRWMutex.RLock()
+	raw := ""
+	if common.OptionMap != nil {
+		raw = common.OptionMap[TaskReferenceMediaSignedChannelIDsKey]
+	}
+	common.OptionMapRWMutex.RUnlock()
+	var ids []int
+	if err := common.UnmarshalJsonStr(raw, &ids); err != nil {
+		return false
+	}
+	return slices.Contains(ids, channelID)
+}
