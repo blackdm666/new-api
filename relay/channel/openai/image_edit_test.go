@@ -455,3 +455,65 @@ func TestImageEditRequestURL(t *testing.T) {
 		assert.Equal(t, tc.want, url, tc.model)
 	}
 }
+
+// XinMeng draws a malformed Midjourney aspect_ratio as 1:1 and still charges,
+// and answers a bad response_format in English, so both are refused in Chinese
+// before anything is stored or sent. Seedream keeps its own ratio values.
+func TestXinMengImageOptionsAreCheckedFirst(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":"auto","image_urls":["data:image/png;base64,iVBORw0KGgo="]}`, `aspect_ratio 格式不对，收到的是 "auto"`},
+		{`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":"9：16"}`, "aspect_ratio 格式不对"},
+		{`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":"1.5:1"}`, "aspect_ratio 格式不对"},
+		{`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":"0:1"}`, "aspect_ratio 格式不对"},
+		{`{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":16}`, "aspect_ratio 要写成字符串"},
+		{`{"model":"midjourney-v8.2","prompt":"p","response_format":"png"}`, `response_format 只能是 url 或 b64_json，收到的是 "png"`},
+		{`{"model":"midjourney-v8.2","prompt":"p","image_urls":"not-a-url-or-b64!"}`, "参考图无法识别"},
+		{`{"model":"midjourney-v8.2","prompt":"p","image_urls":[{"url":"https://a.example/1.png"}]}`, "参考图格式不对"},
+	} {
+		uploads := stubXinMengMedia(t, nil)
+		var request dto.ImageRequest
+		require.NoError(t, common.Unmarshal([]byte(tc.body), &request))
+		_, err := (&Adaptor{}).ConvertImageRequest(newXinMengJSONContext("/v1/images/generations"), xinMengInfo(relayconstant.RelayModeImagesGenerations, request.Model), request)
+		var apiErr *types.NewAPIError
+		require.ErrorAs(t, err, &apiErr, tc.body)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode, tc.body)
+		assert.True(t, types.IsSkipRetryError(apiErr), tc.body)
+		assert.Contains(t, apiErr.Error(), tc.want, tc.body)
+		assert.Contains(t, apiErr.Error(), "不扣费", tc.body)
+		assert.Empty(t, *uploads, tc.body)
+	}
+
+	for _, tc := range []struct{ model, body, want string }{
+		{"midjourney-v8.2", `{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":" 21:9 ","response_format":"url"}`, `{"model":"midjourney-v8.2","prompt":"p","response_format":"url","aspect_ratio":"21:9"}`},
+		{"midjourney-v8.2", `{"model":"midjourney-v8.2","prompt":"p","aspect_ratio":""}`, `{"model":"midjourney-v8.2","prompt":"p"}`},
+		{"doubao-seedream-5-0-pro", `{"model":"doubao-seedream-5-0-pro","prompt":"p","aspect_ratio":"auto"}`, `{"model":"doubao-seedream-5-0-pro","prompt":"p","aspect_ratio":"auto"}`},
+	} {
+		stubXinMengMedia(t, nil)
+		var request dto.ImageRequest
+		require.NoError(t, common.Unmarshal([]byte(tc.body), &request))
+		converted, err := (&Adaptor{}).ConvertImageRequest(newXinMengJSONContext("/v1/images/generations"), xinMengInfo(relayconstant.RelayModeImagesGenerations, tc.model), request)
+		require.NoError(t, err, tc.body)
+		encoded, err := common.Marshal(converted)
+		require.NoError(t, err)
+		assert.JSONEq(t, tc.want, string(encoded), tc.body)
+	}
+
+	uploads := stubXinMengMedia(t, nil)
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	require.NoError(t, writer.WriteField("model", "midjourney-v8.2"))
+	require.NoError(t, writer.WriteField("prompt", "p"))
+	require.NoError(t, writer.Close())
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(body.Bytes()))
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	_, err := (&Adaptor{}).ConvertImageRequest(c, xinMengInfo(relayconstant.RelayModeImagesEdits, "midjourney-v8.2"), dto.ImageRequest{Model: "midjourney-v8.2", Prompt: "p"})
+	var apiErr *types.NewAPIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Contains(t, apiErr.Error(), "图片编辑接口需要参考图")
+	assert.Empty(t, *uploads)
+}
