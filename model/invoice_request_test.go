@@ -1340,3 +1340,63 @@ func TestInvoiceTitlesKeepOneDefaultPerRegionAndStayPrivate(t *testing.T) {
 	_, err = CreateInvoiceTitle(owner.Id, InvoiceTitleDetails{Region: InvoiceRegionHongKong, CompanyName: "One too many"}, false)
 	require.ErrorIs(t, err, ErrInvoiceTitleLimit)
 }
+
+// The admin invoice list keeps expiry-warned pending requests pinned (oldest
+// first) and shows every other request newest-updated first on every database.
+func TestAdminInvoiceListShowsNewestFirstAfterExpiringRequests(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(":memory:")
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			previousDB, previousType := DB, common.MainDatabaseType()
+			DB = db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			initCol()
+			t.Cleanup(func() {
+				require.NoError(t, db.Migrator().DropTable(&InvoiceRequest{}))
+				DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				initCol()
+			})
+			require.NoError(t, db.Migrator().DropTable(&InvoiceRequest{}))
+			require.NoError(t, db.AutoMigrate(&InvoiceRequest{}))
+
+			rows := []*InvoiceRequest{
+				{UserId: 1, Status: InvoiceStatusIssued, CreatedTime: 100, UpdatedTime: 200},
+				{UserId: 1, Status: InvoiceStatusIssued, CreatedTime: 300, UpdatedTime: 900},
+				{UserId: 1, Status: InvoiceStatusPending, CreatedTime: 400, UpdatedTime: 500},
+				{UserId: 1, Status: InvoiceStatusPending, CreatedTime: 50, UpdatedTime: 60, ExpiryWarningTime: 70},
+				{UserId: 1, Status: InvoiceStatusPending, CreatedTime: 20, UpdatedTime: 800, ExpiryWarningTime: 810},
+			}
+			for _, row := range rows {
+				require.NoError(t, db.Create(row).Error)
+			}
+
+			items, total, err := ListInvoiceRequests(InvoiceRequestQueryOptions{PrioritizeExpiring: true}, &common.PageInfo{Page: 1, PageSize: 10})
+			require.NoError(t, err)
+			assert.Equal(t, int64(5), total)
+			got := make([]int, 0, len(items))
+			for _, item := range items {
+				got = append(got, item.Id)
+			}
+			assert.Equal(t, []int{rows[4].Id, rows[3].Id, rows[1].Id, rows[2].Id, rows[0].Id}, got)
+		})
+	}
+}

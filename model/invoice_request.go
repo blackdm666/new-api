@@ -627,7 +627,9 @@ func ListInvoiceRequests(options InvoiceRequestQueryOptions, pageInfo *common.Pa
 	var requests []*InvoiceRequest
 	order := "updated_time DESC, id DESC"
 	if options.PrioritizeExpiring {
-		order = "CASE WHEN status = 1 AND expiry_warning_time > 0 THEN 0 ELSE 1 END ASC, CASE WHEN status = 1 AND expiry_warning_time > 0 THEN created_time ELSE updated_time END ASC, id DESC"
+		// Pending requests that already got an expiry warning stay pinned at the
+		// top, oldest first; every other request follows, most recently updated first.
+		order = "CASE WHEN status = 1 AND expiry_warning_time > 0 THEN 0 ELSE 1 END ASC, CASE WHEN status = 1 AND expiry_warning_time > 0 THEN created_time ELSE 0 END ASC, updated_time DESC, id DESC"
 	}
 	err := query.Order(order).
 		Limit(pageInfo.GetPageSize()).
