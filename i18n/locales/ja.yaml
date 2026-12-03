@@ -217,7 +217,6 @@ affiliate.payout_account_invalid: "有効な Alipay の受取人名とアカウ�
 affiliate.payout_request_id_invalid: "支払いリクエスト識別子が無効です"
 affiliate.payout_request_conflict: "同じ支払い申請が異なる金額またはAlipay口座ですでに送信されています。更新して再送信してください。"
 affiliate.payout_rejection_reason_required: "支払い申請を却下する場合は理由が必要です"
-affiliate.payout_settlement_not_due: "支払いは予定日を迎えた後、毎月10日にのみ実行できます"
 affiliate.legacy_reward_enabled: "紹介プログラムを有効にする前に、旧来の紹介者・被紹介者固定報酬を両方0に設定してください"
 affiliate.alipay_not_configured: "Alipay直接支払いが有効でないか、認証情報が不足しています"
 affiliate.alipay_config_invalid: "Alipay App ID、RSA2アプリ秘密鍵、または証明書の形式が無効です"

@@ -236,9 +236,11 @@ var accessTokenVerificationScopes = map[string]string{
 	VerificationScopeAccountUnbind:         "account_security:write",
 	VerificationScopeAccountDelete:         "account_security:write",
 	VerificationScopeAccessTokenGenerate:   "",
-	VerificationScopeAccessTokenUpdate:     "",
-	VerificationScopeAccessTokenRevoke:     "",
-	VerificationScopeLogin:                 "",
+	// Paying out promoter money needs a browser sign-in of the root user.
+	VerificationScopeAdminAffiliatePayoutSettle: "",
+	VerificationScopeAccessTokenUpdate:          "",
+	VerificationScopeAccessTokenRevoke:          "",
+	VerificationScopeLogin:                      "",
 
 	// 88API: the channel balance query token is a channel secret like the key.
 	VerificationScopeChannelBalanceTokenRead: AccessTokenScopeOf(authz.ChannelSecretView),

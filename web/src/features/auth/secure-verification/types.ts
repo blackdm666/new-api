@@ -47,6 +47,7 @@ export type SecurityProofScope =
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
   | 'admin.user.binding.clear'
+  | 'admin.affiliate.payout.settle'
 
 /** ManageUser actions that change a user's status or role and need step-up. */
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
@@ -81,6 +82,14 @@ export type VerificationOperation =
         | { user_id: number; provider_id: number }
     }
   | {
+      scope: 'admin.affiliate.payout.settle'
+      context: {
+        payout_id: number
+        amount_cents: number
+        mode: 'manual' | 'alipay'
+      }
+    }
+  | {
       scope: 'access_token.generate'
       context: { scopes: string[]; expires_at: number }
     }
@@ -103,6 +112,7 @@ export type VerificationOperation =
         | 'access_token.update'
         | 'access_token.revoke'
         | `admin.user.${string}`
+        | 'admin.affiliate.payout.settle'
       >
       context?: Record<string, never>
     }

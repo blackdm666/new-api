@@ -47,6 +47,15 @@ const (
 	VerificationScopeAdminUserTwoFADisable = "admin.user.2fa.disable"
 	VerificationScopeAdminUserBindingClear = "admin.user.binding.clear"
 	verificationScopeAdminUserPrefix       = "admin.user."
+	// VerificationScopeAdminAffiliatePayoutSettle authorizes paying out one
+	// promoter withdrawal. Only the root user may obtain it, and the proof is
+	// bound to the payout, its amount and the disbursement mode.
+	VerificationScopeAdminAffiliatePayoutSettle = "admin.affiliate.payout.settle"
+)
+
+const (
+	AffiliatePayoutSettleModeManual = "manual"
+	AffiliatePayoutSettleModeAlipay = "alipay"
 )
 
 // adminUserManageActions are the ManageUser actions that change a user's
@@ -98,6 +107,12 @@ type AdminUserBindingContext struct {
 	UserID      int    `json:"user_id"`
 	BindingType string `json:"binding_type,omitempty"`
 	ProviderID  int    `json:"provider_id,omitempty"`
+}
+
+type AdminAffiliatePayoutSettleContext struct {
+	PayoutID    int    `json:"payout_id"`
+	AmountCents int64  `json:"amount_cents"`
+	Mode        string `json:"mode"`
 }
 
 type AdminUserCreateContext struct {
@@ -221,6 +236,13 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
+	case VerificationScopeAdminAffiliatePayoutSettle:
+		var context AdminAffiliatePayoutSettleContext
+		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil || context.PayoutID <= 0 || context.AmountCents <= 0 ||
+			(context.Mode != AffiliatePayoutSettleModeManual && context.Mode != AffiliatePayoutSettleModeAlipay) {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeAdminUserCreate:
 		var context AdminUserCreateContext
 		if len(fields) != 1 || common.Unmarshal(fields["role"], &context.Role) != nil || context.Role < common.RoleAdminUser || !common.IsValidateRole(context.Role) {
@@ -331,7 +353,8 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 		VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 		VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
-		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
+		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear,
+		VerificationScopeAdminAffiliatePayoutSettle:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
 		}
@@ -376,7 +399,7 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 	if state.Status != common.UserStatusEnabled || state.AuthVersion != identity.UserAuthVersion {
 		return nil, ErrAuthTokenInvalid
 	}
-	if (scope == VerificationScopeChannelKeyRead || scope == VerificationScopeChannelBalanceTokenRead) && state.Role != common.RoleRootUser {
+	if (scope == VerificationScopeChannelKeyRead || scope == VerificationScopeChannelBalanceTokenRead || scope == VerificationScopeAdminAffiliatePayoutSettle) && state.Role != common.RoleRootUser {
 		return nil, ErrVerificationForbidden
 	}
 	if strings.HasPrefix(scope, verificationScopeAdminUserPrefix) && state.Role < common.RoleAdminUser {
@@ -396,7 +419,8 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
-				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
+				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear,
+				VerificationScopeAdminAffiliatePayoutSettle:
 				methods[i].Available, methods[i].Reason = false, "Password authentication is disabled."
 			}
 		}

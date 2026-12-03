@@ -416,6 +416,9 @@ func MarkAffiliatePayoutPaid(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidId)
 		return
 	}
+	if !requireAffiliatePayoutSettleProof(c, id, service.AffiliatePayoutSettleModeManual) {
+		return
+	}
 	if affiliatePayoutError(c, model.MarkAffiliatePayoutPaid(id, c.GetInt("id"))) {
 		return
 	}
@@ -433,6 +436,9 @@ func PayAffiliatePayoutWithAlipay(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidId)
 		return
 	}
+	if !requireAffiliatePayoutSettleProof(c, id, service.AffiliatePayoutSettleModeAlipay) {
+		return
+	}
 	payout, err := service.ExecuteAffiliateAlipayPayout(c.Request.Context(), id, c.GetInt("id"))
 	if affiliateAlipayPayoutError(c, err) {
 		return
@@ -446,6 +452,27 @@ func PayAffiliatePayoutWithAlipay(c *gin.Context) {
 		service.QueueAffiliatePayoutResult(id, "paid")
 	}
 	common.ApiSuccess(c, payout)
+}
+
+// requireAffiliatePayoutSettleProof consumes a step-up proof bound to this
+// payout's id, amount and disbursement mode. The amount is read from the
+// database so a proof issued for one withdrawal cannot settle another.
+func requireAffiliatePayoutSettleProof(c *gin.Context, id int, mode string) bool {
+	payout, err := model.GetAffiliatePayoutById(id)
+	if affiliatePayoutError(c, err) {
+		return false
+	}
+	// Reject impossible actions before spending the one-time proof.
+	settleable := payout.Status == model.AffiliatePayoutStatusApproved ||
+		(mode == service.AffiliatePayoutSettleModeAlipay && payout.Status == model.AffiliatePayoutStatusProcessing &&
+			payout.DisbursementMode == model.AffiliatePayoutDisbursementAlipayDirect)
+	if !settleable {
+		affiliatePayoutError(c, model.ErrAffiliatePayoutStatusInvalid)
+		return false
+	}
+	return requireAdminUserProof(c, service.VerificationScopeAdminAffiliatePayoutSettle, service.AdminAffiliatePayoutSettleContext{
+		PayoutID: payout.Id, AmountCents: payout.AmountCents, Mode: mode,
+	}) != nil
 }
 
 func RefreshAffiliatePayoutAlipayStatus(c *gin.Context) {
@@ -589,8 +616,6 @@ func affiliatePayoutError(c *gin.Context, err error) bool {
 		key = i18n.MsgAffiliatePayoutRequestConflict
 	case errors.Is(err, model.ErrAffiliatePayoutRejectionReasonRequired):
 		key = i18n.MsgAffiliatePayoutRejectionReasonRequired
-	case errors.Is(err, model.ErrAffiliatePayoutSettlementNotDue):
-		key = i18n.MsgAffiliatePayoutSettlementNotDue
 	}
 	if key != "" {
 		common.ApiErrorI18n(c, key)

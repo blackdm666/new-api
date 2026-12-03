@@ -308,8 +308,6 @@ export type AffiliatePayoutAdminSummary = {
   approved_cents: number
   processing_cents: number
   paid_cents: number
-  settlement_day: number
-  is_settlement_day: boolean
 }
 
 export type AffiliateAlipayPayoutProviderStatus = {

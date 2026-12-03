@@ -138,17 +138,15 @@ func TestAffiliatePayoutReviewCancelAndManualPayment(t *testing.T) {
 
 	approved := create("approved-request")
 	require.NoError(t, ReviewAffiliatePayout(approved.Id, 99, true, ""))
-	assert.ErrorIs(t, MarkAffiliatePayoutPaid(approved.Id, 99), ErrAffiliatePayoutSettlementNotDue)
-	affiliatePayoutNow = func() time.Time {
-		return time.Date(2026, time.September, 10, 12, 0, 0, 0, affiliatePayoutLocation())
-	}
+	// Approved payouts can be settled before their scheduled payout date.
+	require.Greater(t, approved.EligibleSettlementTime, affiliatePayoutNow().Unix())
 	require.NoError(t, MarkAffiliatePayoutPaid(approved.Id, 99))
 	require.NoError(t, DB.First(approved, approved.Id).Error)
 	assert.Equal(t, AffiliatePayoutStatusPaid, approved.Status)
 	assert.Equal(t, AffiliatePayoutDisbursementManual, approved.DisbursementMode)
 	assert.Equal(t, "MANUAL_CONFIRMED", approved.ProviderStatus)
 	assert.Contains(t, approved.PaymentReference, "MANUAL-")
-	assert.Equal(t, time.Date(2026, time.September, 10, 12, 0, 0, 0, affiliatePayoutLocation()).Unix(), approved.PaidTime)
+	assert.Equal(t, time.Date(2026, time.September, 5, 12, 0, 0, 0, affiliatePayoutLocation()).Unix(), approved.PaidTime)
 
 	account, err := GetAffiliateAccount(user.Id)
 	require.NoError(t, err)

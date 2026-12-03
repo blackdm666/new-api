@@ -22,6 +22,7 @@ import type { AxiosAdapter } from 'axios'
 import { afterAll, describe, test } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import {
   payAffiliatePayoutWithAlipay,
@@ -32,13 +33,16 @@ describe('Alipay payout API error ownership', () => {
   const originalAdapter = api.defaults.adapter
 
   afterAll(() => {
+    useAuthStore.getState().auth.reset('idle')
     api.defaults.adapter = originalAdapter
   })
 
   test('lets the payout screen own business-error toasts for pay and refresh actions', async () => {
     const skipBusinessErrorValues: Array<boolean | undefined> = []
+    const proofHeaders: Array<unknown> = []
     const adapter: AxiosAdapter = async (config) => {
       skipBusinessErrorValues.push(config.skipBusinessError)
+      proofHeaders.push(config.headers?.['X-Security-Proof'])
       return {
         config,
         data: { success: true, data: {} },
@@ -48,10 +52,28 @@ describe('Alipay payout API error ownership', () => {
       }
     }
     api.defaults.adapter = adapter
+    // A proof-carrying request refreshes first unless the login is still fresh.
+    useAuthStore.getState().auth.setBundle({
+      access_token: 'access-token',
+      token_type: 'Bearer',
+      access_expires_at: Math.floor(Date.now() / 1000) + 600,
+      user: { id: 1, username: 'root', role: 100 },
+      session: {
+        sid: 'session',
+        current: true,
+        login_method: 'password',
+        ip: '127.0.0.1',
+        user_agent: 'test',
+        created_at: 1,
+        last_active_at: 1,
+      },
+    } as AuthBundle)
 
-    await payAffiliatePayoutWithAlipay(7)
+    await payAffiliatePayoutWithAlipay(7, 'payout-proof')
     await refreshAffiliatePayoutAlipayStatus(7)
 
     assert.deepEqual(skipBusinessErrorValues, [true, true])
+    // Only the payout itself carries the single-use settlement proof.
+    assert.deepEqual(proofHeaders, ['payout-proof', undefined])
   })
 })

@@ -355,9 +355,23 @@ export async function rejectAffiliatePayout(
   unwrap(response.data)
 }
 
-export async function markAffiliatePayoutPaid(id: number): Promise<void> {
+// Settling a payout needs a single-use `admin.affiliate.payout.settle` proof,
+// so the request must never be replayed by the auth-refresh interceptor.
+function payoutSettleProofConfig(proofToken: string) {
+  return {
+    headers: { 'X-Security-Proof': proofToken },
+    singleUseAuthorization: true,
+  }
+}
+
+export async function markAffiliatePayoutPaid(
+  id: number,
+  proofToken: string
+): Promise<void> {
   const response = await api.post<ApiResponse<unknown>>(
-    `/api/affiliate/admin/payouts/${id}/paid`
+    `/api/affiliate/admin/payouts/${id}/paid`,
+    undefined,
+    payoutSettleProofConfig(proofToken)
   )
   unwrap(response.data)
 }
@@ -370,12 +384,13 @@ export async function fetchAffiliateAlipayPayoutProviderStatus(): Promise<Affili
 }
 
 export async function payAffiliatePayoutWithAlipay(
-  id: number
+  id: number,
+  proofToken: string
 ): Promise<AffiliatePayout> {
   const response = await api.post<ApiResponse<AffiliatePayout>>(
     `/api/affiliate/admin/payouts/${id}/alipay`,
     undefined,
-    { skipBusinessError: true }
+    { skipBusinessError: true, ...payoutSettleProofConfig(proofToken) }
   )
   return unwrap(response.data)
 }

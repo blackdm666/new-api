@@ -362,7 +362,6 @@ const (
 	MsgAffiliatePayoutRequestIdInvalid         = "affiliate.payout_request_id_invalid"
 	MsgAffiliatePayoutRequestConflict          = "affiliate.payout_request_conflict"
 	MsgAffiliatePayoutRejectionReasonRequired  = "affiliate.payout_rejection_reason_required"
-	MsgAffiliatePayoutSettlementNotDue         = "affiliate.payout_settlement_not_due"
 	MsgAffiliateLegacyRewardEnabled            = "affiliate.legacy_reward_enabled"
 	MsgAffiliateAlipayNotConfigured            = "affiliate.alipay_not_configured"
 	MsgAffiliateAlipayConfigInvalid            = "affiliate.alipay_config_invalid"

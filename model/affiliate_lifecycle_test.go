@@ -145,10 +145,6 @@ func TestAffiliateLifecycleFromInvitationThroughPaymentAndSettlement(t *testing.
 	})
 	require.NoError(t, err)
 	require.NoError(t, ReviewAffiliatePayout(paidPayout.Id, 99, true, ""))
-	assert.ErrorIs(t, MarkAffiliatePayoutPaid(paidPayout.Id, 99), ErrAffiliatePayoutSettlementNotDue)
-	affiliatePayoutNow = func() time.Time {
-		return time.Date(2026, time.September, 10, 12, 0, 0, 0, affiliatePayoutLocation())
-	}
 	require.NoError(t, MarkAffiliatePayoutPaid(paidPayout.Id, 99))
 
 	promoter, err = GetUserById(promoter.Id, false)

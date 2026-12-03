@@ -454,7 +454,6 @@ affiliate.payout_account_invalid: "Please enter a valid Alipay recipient name an
 affiliate.payout_request_id_invalid: "Invalid payout request identifier"
 affiliate.payout_request_conflict: "This payout request was already submitted with a different amount or Alipay account. Refresh and submit again."
 affiliate.payout_rejection_reason_required: "A reason is required when rejecting a payout application"
-affiliate.payout_settlement_not_due: "Payouts can only be settled on the 10th of each month after their scheduled payout date is reached"
 affiliate.legacy_reward_enabled: "Set both legacy inviter and invitee fixed rewards to 0 before enabling the referral program"
 affiliate.alipay_not_configured: "Alipay direct payout is not enabled or its credentials are incomplete"
 affiliate.alipay_config_invalid: "The Alipay App ID, RSA2 private key, or certificate format is invalid"

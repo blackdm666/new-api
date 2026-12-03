@@ -217,7 +217,6 @@ affiliate.payout_account_invalid: "Vui lòng nhập tên người nhận và tà
 affiliate.payout_request_id_invalid: "Mã yêu cầu thanh toán không hợp lệ"
 affiliate.payout_request_conflict: "Yêu cầu này đã được gửi với số tiền hoặc tài khoản Alipay khác. Hãy làm mới rồi gửi lại."
 affiliate.payout_rejection_reason_required: "Phải nhập lý do khi từ chối yêu cầu thanh toán"
-affiliate.payout_settlement_not_due: "Chỉ có thể thanh toán vào ngày 10 hằng tháng sau khi đến ngày thanh toán dự kiến"
 affiliate.legacy_reward_enabled: "Hãy đặt cả phần thưởng cố định cũ cho người mời và người được mời về 0 trước khi bật chương trình giới thiệu"
 affiliate.alipay_not_configured: "Chuyển tiền trực tiếp qua Alipay chưa được bật hoặc thông tin xác thực chưa đầy đủ"
 affiliate.alipay_config_invalid: "App ID Alipay, khóa riêng RSA2 hoặc định dạng chứng thư không hợp lệ"
