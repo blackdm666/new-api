@@ -42,7 +42,6 @@ var (
 	ErrAffiliatePayoutRequestIdInvalid        = errors.New("affiliate payout request id is invalid")
 	ErrAffiliatePayoutRequestConflict         = errors.New("affiliate payout request id conflicts with another payout")
 	ErrAffiliatePayoutRejectionReasonRequired = errors.New("affiliate payout rejection reason is required")
-	ErrAffiliatePayoutSettlementNotDue        = errors.New("affiliate payout is not due for settlement")
 )
 
 var affiliatePayoutNow = time.Now
@@ -128,8 +127,6 @@ type AffiliatePayoutAdminSummary struct {
 	ApprovedCents   int64 `json:"approved_cents"`
 	ProcessingCents int64 `json:"processing_cents"`
 	PaidCents       int64 `json:"paid_cents"`
-	SettlementDay   int   `json:"settlement_day"`
-	IsSettlementDay bool  `json:"is_settlement_day"`
 }
 
 func CreateAffiliatePayout(params CreateAffiliatePayoutParams) (*AffiliatePayout, error) {
@@ -274,9 +271,6 @@ func MarkAffiliatePayoutPaid(id int, operatorId int) error {
 		if payout.Status != AffiliatePayoutStatusApproved {
 			return ErrAffiliatePayoutStatusInvalid
 		}
-		if !affiliatePayoutSettlementDue(payout, now) {
-			return ErrAffiliatePayoutSettlementNotDue
-		}
 		if err := releaseAffiliatePayoutFrozenTx(tx, payout, false); err != nil {
 			return err
 		}
@@ -315,9 +309,6 @@ func BeginAffiliatePayoutDisbursement(id int, operatorId int) (*AffiliatePayout,
 		}
 		if current.Status != AffiliatePayoutStatusApproved {
 			return ErrAffiliatePayoutStatusInvalid
-		}
-		if !affiliatePayoutSettlementDue(current, affiliatePayoutNow()) {
-			return ErrAffiliatePayoutSettlementNotDue
 		}
 		attempt := current.PaymentAttempt + 1
 		reference := affiliatePayoutProviderReference(current.Id, current.RequestId, attempt)
@@ -521,8 +512,6 @@ func GetAffiliatePayoutAdminSummary() (*AffiliatePayoutAdminSummary, error) {
 		ApprovedCents:   row.ApprovedCents,
 		ProcessingCents: row.ProcessingCents,
 		PaidCents:       row.PaidCents,
-		SettlementDay:   AffiliatePayoutSettlementDay,
-		IsSettlementDay: IsAffiliatePayoutSettlementDay(affiliatePayoutNow()),
 	}, nil
 }
 
@@ -575,12 +564,6 @@ func affiliatePayoutLocation() *time.Location {
 
 func IsAffiliatePayoutSettlementDay(now time.Time) bool {
 	return now.In(affiliatePayoutLocation()).Day() == AffiliatePayoutSettlementDay
-}
-
-func affiliatePayoutSettlementDue(payout *AffiliatePayout, now time.Time) bool {
-	return payout != nil &&
-		IsAffiliatePayoutSettlementDay(now) &&
-		now.Unix() >= payout.EligibleSettlementTime
 }
 
 func nextAffiliatePayoutSettlementTime(now time.Time) int64 {

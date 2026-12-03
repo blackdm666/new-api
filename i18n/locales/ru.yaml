@@ -217,7 +217,6 @@ affiliate.payout_account_invalid: "Укажите корректное имя п
 affiliate.payout_request_id_invalid: "Недопустимый идентификатор заявки на выплату"
 affiliate.payout_request_conflict: "Эта заявка уже отправлена с другой суммой или счётом Alipay. Обновите страницу и отправьте её снова."
 affiliate.payout_rejection_reason_required: "При отклонении заявки необходимо указать причину"
-affiliate.payout_settlement_not_due: "Выплату можно выполнить только 10-го числа месяца после наступления запланированной даты"
 affiliate.legacy_reward_enabled: "Перед включением реферальной программы установите прежние фиксированные награды пригласившему и приглашённому в 0"
 affiliate.alipay_not_configured: "Прямая выплата через Alipay не включена или учётные данные заполнены не полностью"
 affiliate.alipay_config_invalid: "Некорректный Alipay App ID, закрытый ключ RSA2 или формат сертификата"

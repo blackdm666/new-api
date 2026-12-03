@@ -387,3 +387,83 @@ func TestAdminUserVerificationPolicy(t *testing.T) {
 		assert.Zero(t, flows)
 	})
 }
+
+// Promoter payouts can be settled on any day once approved, but only by the
+// root user with a one-time proof bound to the payout id, amount and mode.
+func TestAffiliatePayoutSettlementRequiresBoundRootProof(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AffiliatePayout{}, &model.AffiliateAccount{}))
+	require.NoError(t, model.DB.Create(&model.AffiliateAccount{UserId: target.Id, FrozenCents: 40_000}).Error)
+	farFuture := int64(4102444800) // 2100-01-01: settlement no longer waits for the scheduled date
+	newPayout := func(requestID string, cents int64, status int) *model.AffiliatePayout {
+		payout := &model.AffiliatePayout{UserId: target.Id, RequestId: requestID, AmountCents: cents, PaymentMethod: model.AffiliatePayoutMethodAlipay,
+			AccountName: "promoter", AccountLast4: "1234", Status: status, EligibleSettlementTime: farFuture}
+		require.NoError(t, model.DB.Create(payout).Error)
+		return payout
+	}
+	payout := newPayout("settle-a", 10_000, model.AffiliatePayoutStatusApproved)
+	other := newPayout("settle-b", 20_000, model.AffiliatePayoutStatusApproved)
+	pending := newPayout("settle-c", 10_000, model.AffiliatePayoutStatusPending)
+	settle := func(id int, proof string) securityEnrollmentResponse {
+		response := adminUserRequest(http.MethodPost, "/api/affiliate/admin/payouts/:id/paid", "", proof, identity, common.RoleRootUser,
+			gin.Params{{Key: "id", Value: fmt.Sprint(id)}}, MarkAffiliatePayoutPaid)
+		var result securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		return result
+	}
+	operation := func(id int, cents int64, mode string) service.VerificationOperation {
+		return service.VerificationOperation{Scope: service.VerificationScopeAdminAffiliatePayoutSettle,
+			Context: []byte(fmt.Sprintf(`{"payout_id":%d,"amount_cents":%d,"mode":%q}`, id, cents, mode))}
+	}
+	statusOf := func(id int) int {
+		stored, err := model.GetAffiliatePayoutById(id)
+		require.NoError(t, err)
+		return stored.Status
+	}
+
+	assert.Equal(t, "SECURITY_PROOF_REQUIRED", settle(payout.Id, "").Code)
+
+	for _, test := range []struct {
+		name string
+		op   service.VerificationOperation
+	}{
+		{"different payout", operation(other.Id, other.AmountCents, service.AffiliatePayoutSettleModeManual)},
+		{"different amount", operation(payout.Id, 99_999, service.AffiliatePayoutSettleModeManual)},
+		{"different mode", operation(payout.Id, payout.AmountCents, service.AffiliatePayoutSettleModeAlipay)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			proof := issueSecurityEnrollmentProof(t, identity, test.op, service.VerificationMethodPassword)
+			assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", settle(payout.Id, proof).Code)
+		})
+	}
+	assert.Equal(t, model.AffiliatePayoutStatusApproved, statusOf(payout.Id))
+	assert.Equal(t, model.AffiliatePayoutStatusApproved, statusOf(other.Id))
+
+	// A payout that cannot be settled is rejected before the proof is spent.
+	pendingProof := issueSecurityEnrollmentProof(t, identity, operation(pending.Id, pending.AmountCents, service.AffiliatePayoutSettleModeManual), service.VerificationMethodPassword)
+	assert.False(t, settle(pending.Id, pendingProof).Success)
+	require.NoError(t, model.DB.Model(pending).Update("status", model.AffiliatePayoutStatusApproved).Error)
+	require.True(t, settle(pending.Id, pendingProof).Success)
+
+	proof := issueSecurityEnrollmentProof(t, identity, operation(payout.Id, payout.AmountCents, service.AffiliatePayoutSettleModeManual), service.VerificationMethodPassword)
+	result := settle(payout.Id, proof)
+	require.True(t, result.Success, result.Message)
+	assert.Equal(t, model.AffiliatePayoutStatusPaid, statusOf(payout.Id))
+	assert.Equal(t, model.AffiliatePayoutStatusApproved, statusOf(other.Id))
+	var account model.AffiliateAccount
+	require.NoError(t, model.DB.First(&account, "user_id = ?", target.Id).Error)
+	assert.EqualValues(t, 20_000, account.FrozenCents) // only the untouched payout stays frozen
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "affiliate.payout.paid").Last(&audit).Error)
+	auditJSON, err := common.Marshal(audit)
+	require.NoError(t, err)
+	assert.NotContains(t, string(auditJSON), proof)
+
+	t.Run("only root may obtain the proof", func(t *testing.T) {
+		operator, adminIdentity := setupSecurityEnrollmentTest(t)
+		require.NoError(t, model.DB.Model(operator).Update("role", common.RoleAdminUser).Error)
+		require.NoError(t, model.PublishUserAuthCache(operator.Id))
+		_, err := service.GetVerificationRequirements(adminIdentity, service.VerificationScopeAdminAffiliatePayoutSettle)
+		assert.ErrorIs(t, err, service.ErrVerificationForbidden)
+	})
+}

@@ -94,7 +94,6 @@ describe('administrator payout actions', () => {
               <PayoutAdminRow
                 item={basePayout}
                 directPayoutAvailable
-                settlementOpen
                 refreshing={false}
                 onAction={(action) => actions.push(action)}
                 onRefresh={() => {}}
@@ -143,7 +142,6 @@ describe('administrator payout actions', () => {
               <PayoutAdminRow
                 item={basePayout}
                 directPayoutAvailable={false}
-                settlementOpen
                 refreshing={false}
                 onAction={() => {}}
                 onRefresh={() => {}}
@@ -186,7 +184,6 @@ describe('administrator payout actions', () => {
                   provider_error_message: providerError,
                 }}
                 directPayoutAvailable
-                settlementOpen
                 refreshing={false}
                 onAction={() => {}}
                 onRefresh={() => {}}
@@ -242,7 +239,6 @@ describe('administrator payout actions', () => {
                   disbursement_mode: 'alipay_direct',
                 }}
                 directPayoutAvailable
-                settlementOpen
                 refreshing={false}
                 onAction={() => {}}
                 onRefresh={() => {
@@ -288,7 +284,6 @@ describe('administrator payout actions', () => {
                     'response signature verification failed',
                 }}
                 directPayoutAvailable
-                settlementOpen
                 refreshing={false}
                 onAction={() => {}}
                 onRefresh={() => {}}

@@ -455,7 +455,6 @@ affiliate.payout_account_invalid: "请填写有效的支付宝收款人姓名和
 affiliate.payout_request_id_invalid: "结算请求标识无效"
 affiliate.payout_request_conflict: "该结算请求已提交过，但金额或支付宝收款信息不一致，请刷新后重新提交"
 affiliate.payout_rejection_reason_required: "驳回结算申请时必须填写原因"
-affiliate.payout_settlement_not_due: "仅可在每月 10 日对已到计划打款日的申请执行结算打款"
 affiliate.legacy_reward_enabled: "启用推荐计划前，请先将旧版邀请人奖励和受邀人奖励都设置为 0"
 affiliate.alipay_not_configured: "自动打款未启用或支付宝密钥配置不完整"
 affiliate.alipay_config_invalid: "自动打款的支付宝 App ID、RSA2 应用私钥或证书格式无效"

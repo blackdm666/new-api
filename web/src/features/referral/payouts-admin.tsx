@@ -62,6 +62,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  SecureVerificationDialog,
+  useSecureVerification,
+} from '@/features/auth/secure-verification'
 import { useDebounce } from '@/hooks/use-debounce'
 import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { getUserFacingErrorMessage } from '@/lib/user-facing-error'
@@ -104,6 +108,7 @@ export function AffiliatePayoutManagement() {
   const [submitting, setSubmitting] = useState(false)
   const [refreshingId, setRefreshingId] = useState<number | null>(null)
   const debouncedKeyword = useDebounce(keyword, 300)
+  const verification = useSecureVerification()
   const params = useMemo(
     () => ({
       page,
@@ -137,26 +142,51 @@ export function AffiliatePayoutManagement() {
   }
   const submitAction = async () => {
     if (!target) return
+    const { item, action } = target
     setSubmitting(true)
     try {
-      if (target.action === 'approve') {
-        await approveAffiliatePayout(target.item.id)
+      if (action === 'approve') {
+        await approveAffiliatePayout(item.id)
         toast.success(t('Payout approved'))
-      } else if (target.action === 'reject') {
-        await rejectAffiliatePayout(target.item.id, reason.trim())
+      } else if (action === 'reject') {
+        await rejectAffiliatePayout(item.id, reason.trim())
         toast.success(t('Payout rejected'))
-      } else if (target.action === 'manual') {
-        await markAffiliatePayoutPaid(target.item.id)
-        toast.success(t('Payout marked as paid'))
       } else {
-        const payout = await payAffiliatePayoutWithAlipay(target.item.id)
-        toast.success(
-          payout.status === AFFILIATE_PAYOUT_STATUS.PAID
-            ? t('Alipay payout completed')
-            : t(
-                'Alipay payout submitted; use status refresh before trying again'
-              )
-        )
+        // Paying out money needs a fresh identity check bound to this payout.
+        closeDialog()
+        const proof = await verification.requestVerification({
+          scope: 'admin.affiliate.payout.settle',
+          context: {
+            payout_id: item.id,
+            amount_cents: item.amount_cents,
+            mode: action,
+          },
+          title: t('Verify to settle payout'),
+          description: t(
+            'Confirm your identity before paying {{amount}} to {{name}}.',
+            {
+              amount: formatCents(item.amount_cents),
+              name: item.account_name,
+            }
+          ),
+        })
+        if (!proof) return
+        if (action === 'manual') {
+          await markAffiliatePayoutPaid(item.id, proof.proof_token)
+          toast.success(t('Payout marked as paid'))
+        } else {
+          const payout = await payAffiliatePayoutWithAlipay(
+            item.id,
+            proof.proof_token
+          )
+          toast.success(
+            payout.status === AFFILIATE_PAYOUT_STATUS.PAID
+              ? t('Alipay payout completed')
+              : t(
+                  'Alipay payout submitted; use status refresh before trying again'
+                )
+          )
+        }
       }
       closeDialog()
       await queryClient.invalidateQueries({
@@ -324,11 +354,6 @@ export function AffiliatePayoutManagement() {
                     providerQuery.data?.enabled === true &&
                     providerQuery.data.configured === true
                   }
-                  settlementOpen={
-                    summaryQuery.data?.is_settlement_day === true &&
-                    Math.floor(Date.now() / 1000) >=
-                      item.eligible_settlement_time
-                  }
                   refreshing={refreshingId === item.id}
                   onRefresh={() => void refreshAlipayStatus(item)}
                 />
@@ -425,6 +450,7 @@ export function AffiliatePayoutManagement() {
           </div>
         ) : null}
       </ConfirmDialog>
+      <SecureVerificationDialog {...verification.dialogProps} />
     </Card>
   )
 }
@@ -442,7 +468,6 @@ export function PayoutAdminRow(props: {
   item: AffiliatePayout
   onAction: (action: ReviewAction) => void
   directPayoutAvailable: boolean
-  settlementOpen: boolean
   refreshing: boolean
   onRefresh: () => void
 }) {
@@ -527,14 +552,7 @@ export function PayoutAdminRow(props: {
         ) : null}
         {props.item.status === AFFILIATE_PAYOUT_STATUS.APPROVED ? (
           <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button size='sm' disabled={!props.settlementOpen} />}
-              title={
-                props.settlementOpen
-                  ? undefined
-                  : t('Payouts can only be settled on the scheduled payout day')
-              }
-            >
+            <DropdownMenuTrigger render={<Button size='sm' />}>
               <WalletCards className='size-4' />
               {t('Settle payout')}
               <ChevronDown className='size-3.5 opacity-70' />

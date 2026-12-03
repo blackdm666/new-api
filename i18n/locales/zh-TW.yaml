@@ -455,7 +455,6 @@ affiliate.payout_account_invalid: "請填寫有效的支付寶收款人姓名和
 affiliate.payout_request_id_invalid: "結算請求識別碼無效"
 affiliate.payout_request_conflict: "該結算請求已提交過，但金額或支付寶收款資料不一致，請重新整理後再次提交"
 affiliate.payout_rejection_reason_required: "駁回結算申請時必須填寫原因"
-affiliate.payout_settlement_not_due: "僅可在每月 10 日對已到預計付款日的申請執行結算付款"
 affiliate.legacy_reward_enabled: "啟用推薦計畫前，請先將舊版邀請人獎勵和受邀人獎勵都設為 0"
 affiliate.alipay_not_configured: "自動付款未啟用或支付寶金鑰設定不完整"
 affiliate.alipay_config_invalid: "自動付款的支付寶 App ID、RSA2 應用私鑰或憑證格式無效"

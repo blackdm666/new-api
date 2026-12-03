@@ -217,7 +217,6 @@ affiliate.payout_account_invalid: "Saisissez un nom de bénéficiaire et un comp
 affiliate.payout_request_id_invalid: "Identifiant de demande de versement invalide"
 affiliate.payout_request_conflict: "Cette demande a déjà été envoyée avec un montant ou un compte Alipay différent. Actualisez puis recommencez."
 affiliate.payout_rejection_reason_required: "Un motif est requis pour refuser une demande de versement"
-affiliate.payout_settlement_not_due: "Le versement ne peut être exécuté que le 10 de chaque mois, une fois la date prévue atteinte"
 affiliate.legacy_reward_enabled: "Définissez les anciennes récompenses fixes du parrain et du filleul sur 0 avant d’activer le programme de parrainage"
 affiliate.alipay_not_configured: "Le versement direct Alipay n'est pas activé ou ses identifiants sont incomplets"
 affiliate.alipay_config_invalid: "L’App ID Alipay, la clé privée RSA2 ou le format du certificat n’est pas valide"
