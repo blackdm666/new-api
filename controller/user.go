@@ -960,10 +960,30 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorT(c, "No permission to update users of same or higher permission level")
 		return
 	}
+	if updatedUser.Username != originUser.Username {
+		taken, err := model.UsernameTakenByOther(updatedUser.Username, updatedUser.Id)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if taken {
+			common.ApiErrorT(c, "Username already exists or has been deleted")
+			return
+		}
+	}
 	updatePassword := updatedUser.Password != ""
 	auditParams := map[string]any{
 		"username": originUser.Username,
 		"id":       updatedUser.Id,
+	}
+	// 88api funds permission: the group decides the prices a user pays.
+	if updatedUser.Group != originUser.Group {
+		if !authz.Can(c.GetInt("id"), myRole, authz.FundsUserGroup) {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("No permission to change user groups"))
+			return
+		}
+		auditParams["group_from"] = originUser.Group
+		auditParams["group_to"] = updatedUser.Group
 	}
 	// Resetting a password or rewriting the admin permission matrix changes what
 	// the managed account can do or who can sign in to it.
@@ -1171,6 +1191,17 @@ func UpdateSelf(c *gin.Context) {
 		Password:    user.Password,
 		DisplayName: user.DisplayName,
 	}
+	if cleanUser.Username != "" && cleanUser.Username != c.GetString("username") {
+		taken, err := model.UsernameTakenByOther(cleanUser.Username, cleanUser.Id)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if taken {
+			common.ApiErrorT(c, "Username already exists or has been deleted")
+			return
+		}
+	}
 	if user.Password != "" {
 		identity, ok := middleware.GetStepUpIdentity(c)
 		if !ok {
@@ -1318,6 +1349,15 @@ func CreateUser(c *gin.Context) {
 	myRole := c.GetInt("role")
 	if user.Role >= myRole {
 		common.ApiErrorT(c, "Cannot create users with permission level equal to or higher than yourself")
+		return
+	}
+	taken, err := model.UsernameTakenByOther(user.Username, 0)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if taken {
+		common.ApiErrorT(c, "Username already exists or has been deleted")
 		return
 	}
 	auditParams := map[string]any{"role": user.Role}

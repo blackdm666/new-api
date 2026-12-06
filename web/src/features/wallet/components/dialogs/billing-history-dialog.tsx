@@ -52,9 +52,19 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  SecureVerificationDialog,
+  useSecureVerification,
+} from '@/features/auth/secure-verification'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import {
+  ADMIN_PERMISSION_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
 import {
@@ -96,13 +106,31 @@ export function BillingHistoryDialog({
 
   const totalPages = Math.ceil(total / pageSize)
 
+  const verification = useSecureVerification()
+  const currentUser = useAuthStore((s) => s.auth.user)
+  const canCompleteOrders = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.FUNDS,
+    ADMIN_PERMISSION_ACTIONS.TOPUP_COMPLETE
+  )
+
   const handleConfirmComplete = async () => {
-    if (confirmTradeNo) {
-      const success = await handleCompleteOrder(confirmTradeNo)
-      if (success) {
-        setConfirmTradeNo(null)
-      }
-    }
+    if (!confirmTradeNo) return
+    const tradeNo = confirmTradeNo
+    // Crediting an unpaid order needs a fresh identity check bound to it; the
+    // confirm dialog yields to the step-up dialog.
+    setConfirmTradeNo(null)
+    const proof = await verification.requestVerification({
+      scope: 'admin.user.topup.complete',
+      context: { trade_no: tradeNo },
+      title: t('Verify to complete order'),
+      description: t(
+        'Confirm your identity before manually completing order {{tradeNo}}.',
+        { tradeNo }
+      ),
+    })
+    if (!proof) return
+    await handleCompleteOrder(tradeNo, proof.proof_token)
   }
 
   return (
@@ -303,7 +331,7 @@ export function BillingHistoryDialog({
                       )}
 
                       {/* Admin Actions */}
-                      {isAdmin && record.status === 'pending' && (
+                      {canCompleteOrders && record.status === 'pending' && (
                         <div className='mt-4 flex justify-end'>
                           <Button
                             size='sm'
@@ -386,6 +414,7 @@ export function BillingHistoryDialog({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <SecureVerificationDialog {...verification.dialogProps} />
     </>
   )
 }

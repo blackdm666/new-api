@@ -159,6 +159,11 @@ var InvoiceRejectedNotifyUserEnabled = true
 var InvoiceExpiredNotifyUserEnabled = true
 var InvoiceAdminEmail = ""
 
+// 88API: email the root user when an administrator performs a sensitive
+// operation. An empty recipient list means every enabled root user's email.
+var AdminSensitiveAlertEnabled = true
+var AdminSensitiveAlertRecipients = ""
+
 // DefaultReferralApplicationRecipient receives the official site's referral
 // program applications until ReferralApplicationRecipient is configured.
 const DefaultReferralApplicationRecipient = "laohei@88fk.org"

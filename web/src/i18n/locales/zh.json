@@ -9043,6 +9043,23 @@
     "Only paid and completed top-up orders have a receipt": "只有已付款完成的充值订单才有收据",
     "The user has no email address": "该用户没有绑定邮箱",
     "Top-up receipt user notification": "充值收据-通知用户",
-    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "充值付款成功后发送给用户，附带 PDF 收据；需在支付设置中打开「自动发送 PDF 收据」。"
+    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "充值付款成功后发送给用户，附带 PDF 收据；需在支付设置中打开「自动发送 PDF 收据」。",
+    "Funds Operations": "资金操作",
+    "Adjust user balance": "调整用户余额",
+    "Add to, subtract from, or override a user's balance.": "给用户增加、减少或直接覆盖余额。",
+    "Complete top-up orders manually": "手动补单",
+    "Mark an unpaid top-up order as completed, which credits the user.": "把未付款的充值订单标记为已完成，用户会因此到账。",
+    "Manage redemption codes": "管理兑换码",
+    "View, create, edit, and delete redemption codes.": "查看、生成、编辑和删除兑换码。",
+    "Manage subscriptions": "管理订阅",
+    "Edit subscription plans and grant, reset, or revoke user subscriptions.": "编辑订阅套餐，给用户开通、重置或作废订阅。",
+    "Change user group": "修改用户分组",
+    "Move a user to another group, which changes the prices the user pays.": "把用户改到其他分组，会改变该用户的计费价格。",
+    "No permission to adjust user balances": "无权调整用户余额",
+    "No permission to change user groups": "无权修改用户分组",
+    "Verify to adjust balance": "验证身份后调整余额",
+    "Confirm your identity before changing the balance of this user.": "调整该用户余额前，请先确认你的身份。",
+    "Verify to complete order": "验证身份后补单",
+    "Confirm your identity before manually completing order {{tradeNo}}.": "手动完成订单 {{tradeNo}} 前，请先确认你的身份。"
   }
 }

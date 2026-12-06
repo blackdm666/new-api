@@ -8950,6 +8950,23 @@
     "Only paid and completed top-up orders have a receipt": "只有已付款完成的儲值訂單才有收據",
     "The user has no email address": "該使用者沒有綁定電子郵件",
     "Top-up receipt user notification": "儲值收據-通知使用者",
-    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "儲值付款成功後寄給使用者，附帶 PDF 收據；需在付款設定中開啟「自動寄送 PDF 收據」。"
+    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "儲值付款成功後寄給使用者，附帶 PDF 收據；需在付款設定中開啟「自動寄送 PDF 收據」。",
+    "Funds Operations": "資金操作",
+    "Adjust user balance": "調整使用者餘額",
+    "Add to, subtract from, or override a user's balance.": "為使用者增加、減少或直接覆寫餘額。",
+    "Complete top-up orders manually": "手動補單",
+    "Mark an unpaid top-up order as completed, which credits the user.": "將未付款的儲值訂單標記為已完成，使用者會因此入帳。",
+    "Manage redemption codes": "管理兌換碼",
+    "View, create, edit, and delete redemption codes.": "檢視、產生、編輯和刪除兌換碼。",
+    "Manage subscriptions": "管理訂閱",
+    "Edit subscription plans and grant, reset, or revoke user subscriptions.": "編輯訂閱方案，為使用者開通、重設或作廢訂閱。",
+    "Change user group": "修改使用者分組",
+    "Move a user to another group, which changes the prices the user pays.": "將使用者改到其他分組，會改變該使用者的計費價格。",
+    "No permission to adjust user balances": "無權調整使用者餘額",
+    "No permission to change user groups": "無權修改使用者分組",
+    "Verify to adjust balance": "驗證身分後調整餘額",
+    "Confirm your identity before changing the balance of this user.": "調整該使用者餘額前，請先確認你的身分。",
+    "Verify to complete order": "驗證身分後補單",
+    "Confirm your identity before manually completing order {{tradeNo}}.": "手動完成訂單 {{tradeNo}} 前，請先確認你的身分。"
   }
 }

@@ -473,6 +473,13 @@ export function UsersMutateDrawer({
                             value={field.value}
                             className='w-full'
                             placeholder={t('Select a group')}
+                            disabled={
+                              !hasPermission(
+                                currentUser,
+                                ADMIN_PERMISSION_RESOURCES.FUNDS,
+                                ADMIN_PERMISSION_ACTIONS.USER_GROUP
+                              )
+                            }
                           />
                         </FormControl>
                         <FormMessage />
@@ -502,14 +509,20 @@ export function UsersMutateDrawer({
                               className='flex-1'
                             />
                           </FormControl>
-                          <Button
-                            type='button'
-                            variant='outline'
-                            onClick={() => setQuotaDialogOpen(true)}
-                          >
-                            <Pencil className='mr-1 h-4 w-4' />
-                            {t('Adjust Quota')}
-                          </Button>
+                          {hasPermission(
+                            currentUser,
+                            ADMIN_PERMISSION_RESOURCES.FUNDS,
+                            ADMIN_PERMISSION_ACTIONS.QUOTA_ADJUST
+                          ) && (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              onClick={() => setQuotaDialogOpen(true)}
+                            >
+                              <Pencil className='mr-1 h-4 w-4' />
+                              {t('Adjust Quota')}
+                            </Button>
+                          )}
                         </div>
                         <FormDescription>
                           {formatQuota(parseQuotaFromDollars(field.value || 0))}

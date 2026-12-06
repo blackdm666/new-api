@@ -8948,6 +8948,23 @@
     "Only paid and completed top-up orders have a receipt": "領収書は支払い済みで完了したチャージ注文にのみ発行されます",
     "The user has no email address": "このユーザーにはメールアドレスがありません",
     "Top-up receipt user notification": "チャージ領収書のユーザー通知",
-    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "チャージの支払い完了後、PDF 領収書を添付してユーザーに送信します。支払設定で「PDF 領収書をメール送信」を有効にした場合のみ送信されます。"
+    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "チャージの支払い完了後、PDF 領収書を添付してユーザーに送信します。支払設定で「PDF 領収書をメール送信」を有効にした場合のみ送信されます。",
+    "Funds Operations": "資金操作",
+    "Adjust user balance": "ユーザー残高の調整",
+    "Add to, subtract from, or override a user's balance.": "ユーザー残高の加算・減算・上書きを行います。",
+    "Complete top-up orders manually": "チャージ注文の手動完了",
+    "Mark an unpaid top-up order as completed, which credits the user.": "未払いのチャージ注文を完了扱いにし、ユーザーに残高を付与します。",
+    "Manage redemption codes": "引き換えコードの管理",
+    "View, create, edit, and delete redemption codes.": "引き換えコードの表示・作成・編集・削除を行います。",
+    "Manage subscriptions": "サブスクリプションの管理",
+    "Edit subscription plans and grant, reset, or revoke user subscriptions.": "サブスクリプションプランの編集、ユーザーへの付与・リセット・取り消しを行います。",
+    "Change user group": "ユーザーグループの変更",
+    "Move a user to another group, which changes the prices the user pays.": "ユーザーを別のグループへ移動します。そのユーザーの料金が変わります。",
+    "No permission to adjust user balances": "ユーザー残高を調整する権限がありません",
+    "No permission to change user groups": "ユーザーグループを変更する権限がありません",
+    "Verify to adjust balance": "残高調整の本人確認",
+    "Confirm your identity before changing the balance of this user.": "このユーザーの残高を変更する前に本人確認を行ってください。",
+    "Verify to complete order": "注文完了の本人確認",
+    "Confirm your identity before manually completing order {{tradeNo}}.": "注文 {{tradeNo}} を手動で完了する前に本人確認を行ってください。"
   }
 }

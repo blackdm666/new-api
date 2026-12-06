@@ -9042,6 +9042,23 @@
     "Only paid and completed top-up orders have a receipt": "Only paid and completed top-up orders have a receipt",
     "The user has no email address": "The user has no email address",
     "Top-up receipt user notification": "Top-up receipt user notification",
-    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings."
+    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.",
+    "Funds Operations": "Funds Operations",
+    "Adjust user balance": "Adjust user balance",
+    "Add to, subtract from, or override a user's balance.": "Add to, subtract from, or override a user's balance.",
+    "Complete top-up orders manually": "Complete top-up orders manually",
+    "Mark an unpaid top-up order as completed, which credits the user.": "Mark an unpaid top-up order as completed, which credits the user.",
+    "Manage redemption codes": "Manage redemption codes",
+    "View, create, edit, and delete redemption codes.": "View, create, edit, and delete redemption codes.",
+    "Manage subscriptions": "Manage subscriptions",
+    "Edit subscription plans and grant, reset, or revoke user subscriptions.": "Edit subscription plans and grant, reset, or revoke user subscriptions.",
+    "Change user group": "Change user group",
+    "Move a user to another group, which changes the prices the user pays.": "Move a user to another group, which changes the prices the user pays.",
+    "No permission to adjust user balances": "No permission to adjust user balances",
+    "No permission to change user groups": "No permission to change user groups",
+    "Verify to adjust balance": "Verify to adjust balance",
+    "Confirm your identity before changing the balance of this user.": "Confirm your identity before changing the balance of this user.",
+    "Verify to complete order": "Verify to complete order",
+    "Confirm your identity before manually completing order {{tradeNo}}.": "Confirm your identity before manually completing order {{tradeNo}}."
   }
 }
