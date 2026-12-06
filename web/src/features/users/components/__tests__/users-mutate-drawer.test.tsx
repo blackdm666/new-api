@@ -183,7 +183,11 @@ describe('user drawer', () => {
     expect(updates[0]?.inviter_id).toBe(22)
   })
   test.each([
-    { name: 'without funds permissions', funds: {}, allowed: false },
+    {
+      name: 'without funds permissions',
+      funds: {} as Record<string, boolean>,
+      allowed: false,
+    },
     {
       name: 'with funds permissions',
       funds: { quota_adjust: true, user_group: true },
