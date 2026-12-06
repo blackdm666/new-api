@@ -46,7 +46,11 @@ const (
 	VerificationScopeAdminUserPasskeyReset = "admin.user.passkey.reset"
 	VerificationScopeAdminUserTwoFADisable = "admin.user.2fa.disable"
 	VerificationScopeAdminUserBindingClear = "admin.user.binding.clear"
-	verificationScopeAdminUserPrefix       = "admin.user."
+	// 88API: balance changes and manual order completion from a browser
+	// session bind the target and the amount or order into the proof.
+	VerificationScopeAdminUserQuotaAdjust   = "admin.user.quota.adjust"
+	VerificationScopeAdminUserTopupComplete = "admin.user.topup.complete"
+	verificationScopeAdminUserPrefix        = "admin.user."
 	// VerificationScopeAdminAffiliatePayoutSettle authorizes paying out one
 	// promoter withdrawal. Only the root user may obtain it, and the proof is
 	// bound to the payout, its amount and the disbursement mode.
@@ -107,6 +111,16 @@ type AdminUserBindingContext struct {
 	UserID      int    `json:"user_id"`
 	BindingType string `json:"binding_type,omitempty"`
 	ProviderID  int    `json:"provider_id,omitempty"`
+}
+
+type AdminUserQuotaAdjustContext struct {
+	UserID int    `json:"user_id"`
+	Mode   string `json:"mode"`
+	Value  int    `json:"value"`
+}
+
+type AdminUserTopupCompleteContext struct {
+	TradeNo string `json:"trade_no"`
 }
 
 type AdminAffiliatePayoutSettleContext struct {
@@ -236,6 +250,23 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
+	case VerificationScopeAdminUserQuotaAdjust:
+		var context AdminUserQuotaAdjustContext
+		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil || context.UserID <= 0 ||
+			!slices.Contains([]string{"add", "subtract", "override"}, context.Mode) {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
+	case VerificationScopeAdminUserTopupComplete:
+		var context AdminUserTopupCompleteContext
+		if len(fields) != 1 || common.Unmarshal(operation.Context, &context) != nil {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		context.TradeNo = strings.TrimSpace(context.TradeNo)
+		if context.TradeNo == "" || len(context.TradeNo) > 128 {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeAdminAffiliatePayoutSettle:
 		var context AdminAffiliatePayoutSettleContext
 		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil || context.PayoutID <= 0 || context.AmountCents <= 0 ||
@@ -354,6 +385,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 		VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear,
+		VerificationScopeAdminUserQuotaAdjust, VerificationScopeAdminUserTopupComplete,
 		VerificationScopeAdminAffiliatePayoutSettle:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
@@ -420,6 +452,7 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear,
+				VerificationScopeAdminUserQuotaAdjust, VerificationScopeAdminUserTopupComplete,
 				VerificationScopeAdminAffiliatePayoutSettle:
 				methods[i].Available, methods[i].Reason = false, "Password authentication is disabled."
 			}

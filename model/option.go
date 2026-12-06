@@ -122,6 +122,8 @@ func InitOptionMap() {
 	common.OptionMap["InvoiceRejectedNotifyUserEnabled"] = strconv.FormatBool(common.InvoiceRejectedNotifyUserEnabled)
 	common.OptionMap["InvoiceExpiredNotifyUserEnabled"] = strconv.FormatBool(common.InvoiceExpiredNotifyUserEnabled)
 	common.OptionMap["InvoiceAdminEmail"] = common.InvoiceAdminEmail
+	common.OptionMap["AdminSensitiveAlertEnabled"] = strconv.FormatBool(common.AdminSensitiveAlertEnabled)
+	common.OptionMap["AdminSensitiveAlertRecipients"] = common.AdminSensitiveAlertRecipients
 	common.OptionMap["ReferralApplicationRecipient"] = common.ReferralApplicationRecipient
 	common.OptionMap[AffiliateCommissionEnabledOptionKey] = "false"
 	common.OptionMap[AffiliateCommissionAutoApproveOptionKey] = "true"
@@ -945,6 +947,8 @@ func updateOptionMap(key string, value string) (err error) {
 			common.SMTPMarketingForceAuthLogin = boolValue
 		case "InvoiceApplicationNotifyAdminEnabled":
 			common.InvoiceApplicationNotifyAdminEnabled = boolValue
+		case "AdminSensitiveAlertEnabled":
+			common.AdminSensitiveAlertEnabled = boolValue
 		case "InvoiceIssuedNotifyUserEnabled":
 			common.InvoiceIssuedNotifyUserEnabled = boolValue
 		case "InvoiceRejectedNotifyUserEnabled":
@@ -1019,6 +1023,8 @@ func updateOptionMap(key string, value string) (err error) {
 		err = setting.UpdateEmailDeliveryRulesByJSONString(value)
 	case "InvoiceAdminEmail":
 		common.InvoiceAdminEmail = value
+	case "AdminSensitiveAlertRecipients":
+		common.AdminSensitiveAlertRecipients = value
 	case "ReferralApplicationRecipient":
 		common.ReferralApplicationRecipient = value
 	case "InvoiceFileMaxSize":

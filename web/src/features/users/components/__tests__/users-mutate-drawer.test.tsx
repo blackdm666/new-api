@@ -35,6 +35,7 @@ const { QueryClient, QueryClientProvider } =
 const { api } = await import('@/lib/api')
 const { UsersProvider } = await import('../users-provider')
 const { UsersMutateDrawer } = await import('../users-mutate-drawer')
+const { useAuthStore } = await import('@/stores/auth-store')
 
 await i18n.use(initReactI18next).init({
   lng: 'en',
@@ -108,6 +109,7 @@ afterEach(() => {
   renderedDrawer = null
   queryClient?.clear()
   queryClient = null
+  useAuthStore.getState().auth.reset()
 })
 
 describe('user drawer', () => {
@@ -180,4 +182,61 @@ describe('user drawer', () => {
     expect(updates[0]?.display_name).toBe('Second User Updated')
     expect(updates[0]?.inviter_id).toBe(22)
   })
+  test.each([
+    {
+      name: 'without funds permissions',
+      funds: {} as Record<string, boolean>,
+      allowed: false,
+    },
+    {
+      name: 'with funds permissions',
+      funds: { quota_adjust: true, user_group: true },
+      allowed: true,
+    },
+  ])(
+    'an administrator $name sees balance and group controls accordingly',
+    async (scenario) => {
+      const target = user(3, 'Managed User', 0)
+      useAuthStore.getState().auth.setUser({
+        id: 9,
+        username: 'ops-admin',
+        role: 10,
+        permissions: { admin_permissions: { funds: scenario.funds } },
+      })
+      apiClient.get = (url) => {
+        if (url === '/api/user/3') {
+          return Promise.resolve({ data: { success: true, data: target } })
+        }
+        if (url === '/api/group/') {
+          return Promise.resolve({
+            data: { success: true, data: ['default'] },
+          })
+        }
+        if (url === '/api/authz/catalog') {
+          return Promise.resolve({
+            data: { success: true, data: { resources: [], roles: [] } },
+          })
+        }
+        if (url === '/api/user/inviter-options') {
+          return Promise.resolve({ data: { success: true, data: [] } })
+        }
+        throw new Error(`Unexpected GET ${url}`)
+      }
+      queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      renderedDrawer = render(drawerTree(target))
+      await waitFor(() => expect(getSubmitButton()).toBeEnabled())
+
+      const adjust = screen.queryByRole('button', { name: 'Adjust Quota' })
+      const group = screen.getByRole('combobox', { name: 'Group' })
+      if (scenario.allowed) {
+        expect(adjust).toBeInTheDocument()
+        expect(group).toBeEnabled()
+      } else {
+        expect(adjust).not.toBeInTheDocument()
+        expect(group).toBeDisabled()
+      }
+    }
+  )
 })

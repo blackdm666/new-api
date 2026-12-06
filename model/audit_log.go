@@ -69,6 +69,21 @@ func AccessTokenFingerprint(token string) string {
 	return fmt.Sprintf("%x", digest)
 }
 
+// AuditLogObserver receives every audit entry after it is stored. 88API uses
+// it to notify the root user of sensitive administrator operations; it must
+// return quickly and never panic.
+var AuditLogObserver func(entry AuditLog)
+
+// AdminLoginIPSeen reports whether userId signed in successfully from ip
+// since the given time, ignoring the entry identified by exceptEventId.
+func AdminLoginIPSeen(userId int, ip string, since int64, exceptEventId string) (bool, error) {
+	var count int64
+	err := LOG_DB.Model(&AuditLog{}).
+		Where("user_id = ? AND category = ? AND ip = ? AND created_at >= ? AND event_id <> ?", userId, AuditCategoryLogin, ip, since, exceptEventId).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // RecordAuditLog captures safe request metadata only; raw URLs, query strings,
 // credentials and response/request bodies must never enter this table.
 func RecordAuditLog(c *gin.Context, entry AuditLog) {
@@ -133,6 +148,10 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 	}
 	if err := LOG_DB.Table("audit_logs").Create(row).Error; err != nil {
 		logger.LogError(ctx, common.LogText("audit log write failed (request_id=%s): %v", entry.RequestId, err))
+		return
+	}
+	if AuditLogObserver != nil {
+		AuditLogObserver(entry)
 	}
 }
 

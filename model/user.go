@@ -310,6 +310,15 @@ func CheckUserExistOrDeleted(username string, email string) (bool, error) {
 	return true, nil
 }
 
+// UsernameTakenByOther reports whether another account, deleted ones included,
+// already holds username. The unique index spans soft-deleted rows, so a write
+// that skips this check surfaces a raw database error.
+func UsernameTakenByOther(username string, exceptUserID int) (bool, error) {
+	var count int64
+	err := DB.Unscoped().Model(&User{}).Where("username = ? AND id <> ?", username, exceptUserID).Count(&count).Error
+	return count > 0, err
+}
+
 func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
@@ -1429,6 +1438,15 @@ func DeltaUpdateUserQuota(id int, delta int) (err error) {
 
 // GetRootUser 返回超级管理员；88API 的推广通知和 cyber 风控按它发管理员通知
 // （官方 rc.45 起渠道通知改为按各管理员的开关发送后已不再使用）。
+// RootUserEmails lists the email addresses of enabled root users.
+func RootUserEmails() ([]string, error) {
+	var emails []string
+	err := DB.Model(&User{}).
+		Where("role = ? AND status = ? AND email <> ?", common.RoleRootUser, common.UserStatusEnabled, "").
+		Pluck("email", &emails).Error
+	return emails, err
+}
+
 func GetRootUser() (user *User) {
 	DB.Where("role = ?", common.RoleRootUser).First(&user)
 	return user

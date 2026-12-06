@@ -324,8 +324,13 @@ export async function sendTopUpReceipt(tradeNo: string): Promise<ApiResponse> {
  * Complete a pending order (admin only)
  */
 export async function completeOrder(
-  request: CompleteOrderRequest
+  request: CompleteOrderRequest,
+  proofToken: string
 ): Promise<ApiResponse> {
-  const res = await api.post('/api/user/topup/complete', request)
+  // The proof is single-use, so the auth-refresh interceptor must not replay it.
+  const res = await api.post('/api/user/topup/complete', request, {
+    headers: { 'X-Security-Proof': proofToken },
+    singleUseAuthorization: true,
+  })
   return res.data
 }

@@ -8948,6 +8948,23 @@
     "Only paid and completed top-up orders have a receipt": "Квитанция есть только у оплаченных и завершённых заказов",
     "The user has no email address": "У пользователя нет адреса эл. почты",
     "Top-up receipt user notification": "Уведомление пользователя с квитанцией о пополнении",
-    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "Отправляется пользователю после успешного пополнения с PDF-квитанцией во вложении, если в настройках оплаты включена отправка PDF-квитанций."
+    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "Отправляется пользователю после успешного пополнения с PDF-квитанцией во вложении, если в настройках оплаты включена отправка PDF-квитанций.",
+    "Funds Operations": "Операции со средствами",
+    "Adjust user balance": "Изменение баланса пользователя",
+    "Add to, subtract from, or override a user's balance.": "Пополнение, списание или перезапись баланса пользователя.",
+    "Complete top-up orders manually": "Ручное завершение заказов пополнения",
+    "Mark an unpaid top-up order as completed, which credits the user.": "Отметить неоплаченный заказ пополнения как завершённый; средства зачисляются пользователю.",
+    "Manage redemption codes": "Управление кодами активации",
+    "View, create, edit, and delete redemption codes.": "Просмотр, создание, изменение и удаление кодов активации.",
+    "Manage subscriptions": "Управление подписками",
+    "Edit subscription plans and grant, reset, or revoke user subscriptions.": "Изменение тарифов, выдача, сброс и отзыв подписок пользователей.",
+    "Change user group": "Изменение группы пользователя",
+    "Move a user to another group, which changes the prices the user pays.": "Перевод пользователя в другую группу; меняет цены для этого пользователя.",
+    "No permission to adjust user balances": "Нет прав на изменение баланса пользователей",
+    "No permission to change user groups": "Нет прав на изменение группы пользователей",
+    "Verify to adjust balance": "Подтвердите личность для изменения баланса",
+    "Confirm your identity before changing the balance of this user.": "Подтвердите личность, прежде чем изменять баланс этого пользователя.",
+    "Verify to complete order": "Подтвердите личность для завершения заказа",
+    "Confirm your identity before manually completing order {{tradeNo}}.": "Подтвердите личность, прежде чем вручную завершать заказ {{tradeNo}}."
   }
 }

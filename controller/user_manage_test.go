@@ -81,9 +81,22 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+// performManageUserRequest drives ManageUser as the root operator through an
+// access token, the path that adjusts balances without a step-up proof.
 func performManageUserRequest(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	return performVerifiedManageUserRequest(t, body, service.AuthIdentity{UserID: 9999}, "")
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/manage", strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 9999)
+	c.Set("role", common.RoleRootUser)
+	c.Set("username", "root-operator")
+	c.Set("use_access_token", true)
+	c.Set(common.RequestIdKey, "quota-test-request")
+	ManageUser(c)
+	return recorder
 }
 
 // performVerifiedManageUserRequest drives ManageUser as the root operator from
@@ -370,7 +383,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			model.FormatAdminLogs(logs)
 			var other model.AuditOther
 			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
-			assert.Equal(t, &model.AuditAdminInfo{AdminID: 9999, AdminUsername: "root-operator", AdminRole: common.RoleRootUser, AuthMethod: "session"}, other.AdminInfo)
+			assert.Equal(t, &model.AuditAdminInfo{AdminID: 9999, AdminUsername: "root-operator", AdminRole: common.RoleRootUser, AuthMethod: "access_token"}, other.AdminInfo)
 
 			logs, total, err = model.GetUserLogs(user.Id, model.LogFilter{Type: model.LogTypeTopup}, 0, 20)
 			require.NoError(t, err)
@@ -538,6 +551,7 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 			}
 			c.Set("id", 9999)
 			c.Set("role", role)
+			c.Set("use_access_token", true)
 			ManageUser(c)
 			require.Contains(t, recorder.Body.String(), `"success":false`)
 			if tc.failRead {

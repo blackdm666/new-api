@@ -47,6 +47,8 @@ export type SecurityProofScope =
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
   | 'admin.user.binding.clear'
+  | 'admin.user.quota.adjust'
+  | 'admin.user.topup.complete'
   | 'admin.affiliate.payout.settle'
 
 /** ManageUser actions that change a user's status or role and need step-up. */
@@ -81,6 +83,15 @@ export type VerificationOperation =
         | { user_id: number; binding_type: string }
         | { user_id: number; provider_id: number }
     }
+  | {
+      scope: 'admin.user.quota.adjust'
+      context: {
+        user_id: number
+        mode: 'add' | 'subtract' | 'override'
+        value: number
+      }
+    }
+  | { scope: 'admin.user.topup.complete'; context: { trade_no: string } }
   | {
       scope: 'admin.affiliate.payout.settle'
       context: {

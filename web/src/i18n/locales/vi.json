@@ -8948,6 +8948,23 @@
     "Only paid and completed top-up orders have a receipt": "Chỉ đơn nạp tiền đã thanh toán và hoàn tất mới có biên lai",
     "The user has no email address": "Người dùng này chưa có địa chỉ email",
     "Top-up receipt user notification": "Thông báo biên lai nạp tiền cho người dùng",
-    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "Gửi cho người dùng sau khi nạp tiền thành công, kèm biên lai PDF, khi đã bật gửi biên lai PDF trong cài đặt thanh toán."
+    "Sent to the user after a successful top-up with the PDF receipt attached, when emailed PDF receipts are enabled in payment settings.": "Gửi cho người dùng sau khi nạp tiền thành công, kèm biên lai PDF, khi đã bật gửi biên lai PDF trong cài đặt thanh toán.",
+    "Funds Operations": "Thao tác tài chính",
+    "Adjust user balance": "Điều chỉnh số dư người dùng",
+    "Add to, subtract from, or override a user's balance.": "Cộng, trừ hoặc ghi đè số dư của người dùng.",
+    "Complete top-up orders manually": "Hoàn tất đơn nạp thủ công",
+    "Mark an unpaid top-up order as completed, which credits the user.": "Đánh dấu đơn nạp chưa thanh toán là đã hoàn tất, người dùng sẽ được cộng số dư.",
+    "Manage redemption codes": "Quản lý mã đổi thưởng",
+    "View, create, edit, and delete redemption codes.": "Xem, tạo, sửa và xóa mã đổi thưởng.",
+    "Manage subscriptions": "Quản lý gói đăng ký",
+    "Edit subscription plans and grant, reset, or revoke user subscriptions.": "Sửa gói đăng ký và cấp, đặt lại hoặc thu hồi gói của người dùng.",
+    "Change user group": "Đổi nhóm người dùng",
+    "Move a user to another group, which changes the prices the user pays.": "Chuyển người dùng sang nhóm khác, làm thay đổi mức giá người dùng phải trả.",
+    "No permission to adjust user balances": "Không có quyền điều chỉnh số dư người dùng",
+    "No permission to change user groups": "Không có quyền đổi nhóm người dùng",
+    "Verify to adjust balance": "Xác minh để điều chỉnh số dư",
+    "Confirm your identity before changing the balance of this user.": "Hãy xác nhận danh tính trước khi thay đổi số dư của người dùng này.",
+    "Verify to complete order": "Xác minh để hoàn tất đơn",
+    "Confirm your identity before manually completing order {{tradeNo}}.": "Hãy xác nhận danh tính trước khi hoàn tất thủ công đơn {{tradeNo}}."
   }
 }

@@ -175,7 +175,8 @@ func SetApiRouter(router *gin.Engine) {
 			{
 				adminRoute.GET("/", controller.GetAllUsers)
 				adminRoute.GET("/topup", controller.GetAllTopUps)
-				adminRoute.POST("/topup/complete", controller.AdminCompleteTopUp)
+				// 88api funds permission: completing an order credits the user.
+				adminRoute.POST("/topup/complete", middleware.RequirePermission(authz.FundsTopupComplete), controller.AdminCompleteTopUp)
 				adminRoute.POST("/topup/receipt/send", controller.AdminSendTopUpReceipt) // 88api topup receipt
 				adminRoute.GET("/search", controller.SearchUsers)
 				adminRoute.GET("/inviter-options", controller.GetUserInviterOptions)
@@ -282,7 +283,7 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)
 		}
 		subscriptionAdminRoute := apiRouter.Group("/subscription/admin")
-		subscriptionAdminRoute.Use(middleware.AdminAuth())
+		subscriptionAdminRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.FundsSubscription)) // 88api funds permission
 		{
 			subscriptionAdminRoute.GET("/plans", controller.AdminListSubscriptionPlans)
 			subscriptionAdminRoute.POST("/plans", controller.AdminCreateSubscriptionPlan)
@@ -482,7 +483,7 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		redemptionRoute := apiRouter.Group("/redemption")
-		redemptionRoute.Use(middleware.AdminAuth())
+		redemptionRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.FundsRedemption)) // 88api funds permission: reading a code is enough to redeem it
 		{
 			redemptionRoute.GET("/", controller.GetAllRedemptions)
 			redemptionRoute.GET("/search", controller.SearchRedemptions)

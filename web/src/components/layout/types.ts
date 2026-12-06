@@ -36,6 +36,11 @@ type BaseNavItem = {
    * `useSidebarView`). Route-level guards still enforce access independently.
    */
   requiredRole?: number
+  /**
+   * Admin permission required to see this item. The root user always passes;
+   * the API enforces the same permission independently.
+   */
+  requiredPermission?: { resource: string; action: string }
 }
 
 /**

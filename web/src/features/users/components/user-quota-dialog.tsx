@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils'
 
 import { adjustUserQuota } from '../api'
 import type { QuotaAdjustMode } from '../types'
+import { useUsers } from './users-provider'
 
 interface UserQuotaDialogProps {
   open: boolean
@@ -42,6 +43,7 @@ interface UserQuotaDialogProps {
 
 export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
+  const { requestVerification } = useUsers()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
@@ -74,21 +76,32 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     if (!amount && mode !== 'override') return
     if (quotaValue <= 0 && mode !== 'override') return
 
+    const value =
+      mode === 'override'
+        ? parseQuotaFromDollars(amountValue)
+        : Math.abs(quotaValue)
     setLoading(true)
     try {
-      const value =
-        mode === 'override' ? parseQuotaFromDollars(amountValue) : quotaValue
-      const result = await adjustUserQuota({
-        id: props.userId,
-        action: 'add_quota',
-        mode,
-        value: mode === 'override' ? value : Math.abs(value),
+      // A balance change needs a fresh identity check bound to this user,
+      // mode and amount. The step-up dialog replaces this one while it runs.
+      props.onOpenChange(false)
+      const proof = await requestVerification({
+        scope: 'admin.user.quota.adjust',
+        context: { user_id: props.userId, mode, value },
+        title: t('Verify to adjust balance'),
+        description: t(
+          'Confirm your identity before changing the balance of this user.'
+        ),
       })
+      if (!proof) return
+      const result = await adjustUserQuota(
+        { id: props.userId, action: 'add_quota', mode, value },
+        proof.proof_token
+      )
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
         setAmount('')
         setMode('add')
-        props.onOpenChange(false)
         props.onSuccess()
       } else {
         handleServerError(result, t('Failed to adjust quota'))

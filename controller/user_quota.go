@@ -6,6 +6,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -42,6 +44,25 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 			}, c)
 		markAuditLogged(c)
 	}()
+
+	// 88api funds permission: balance changes need an explicit grant, and a
+	// browser session must re-verify for this exact user, mode and amount.
+	// Access tokens keep working without step-up; the grant still applies to
+	// the token's owner.
+	if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.FundsQuotaAdjust) {
+		params["failure_reason"] = "permission_denied"
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("No permission to adjust user balances"))
+		return
+	}
+	if !c.GetBool("use_access_token") {
+		authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserQuotaAdjust,
+			service.AdminUserQuotaAdjustContext{UserID: req.Id, Mode: req.Mode, Value: req.Value})
+		if authorization == nil {
+			params["failure_reason"] = "verification_failed"
+			return
+		}
+		params["verification_method"] = authorization.Method
+	}
 
 	adjustment, err := model.AdjustUserQuota(req.Id, c.GetInt("role"), req.Mode, req.Value)
 	if err != nil {

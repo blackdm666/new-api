@@ -27,6 +27,7 @@ export const ADMIN_PERMISSION_RESOURCES = {
   AUDIT: 'audit',
   CHANNEL: 'channel',
   TASK_PLUGIN: 'task_plugin',
+  FUNDS: 'funds',
 } as const
 
 export const ADMIN_PERMISSION_ACTIONS = {
@@ -36,6 +37,11 @@ export const ADMIN_PERMISSION_ACTIONS = {
   SENSITIVE_WRITE: 'sensitive_write',
   SECRET_VIEW: 'secret_view',
   BIND: 'bind',
+  QUOTA_ADJUST: 'quota_adjust',
+  TOPUP_COMPLETE: 'topup_complete',
+  REDEMPTION: 'redemption',
+  SUBSCRIPTION: 'subscription',
+  USER_GROUP: 'user_group',
 } as const
 
 // The role whose baseline grants are used as defaults in the permission editor.

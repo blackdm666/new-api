@@ -207,12 +207,14 @@ export function buildSidebarData(
             url: '/redemption-codes',
             icon: BadgePercent,
             requiredRole: ROLE.ADMIN,
+            requiredPermission: { resource: 'funds', action: 'redemption' },
           },
           {
             title: t('Subscriptions'),
             url: '/subscriptions',
             icon: CreditCard,
             requiredRole: ROLE.ADMIN,
+            requiredPermission: { resource: 'funds', action: 'subscription' },
           },
           {
             title: t('Invoice Management'),

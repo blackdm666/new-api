@@ -619,6 +619,18 @@ func AdminCompleteTopUp(c *gin.Context) {
 		return
 	}
 
+	// 88api funds permission: a browser session re-verifies for this exact
+	// order. Access tokens are not asked; the route permission still applies.
+	auditParams := map[string]any{"trade_no": req.TradeNo}
+	if !c.GetBool("use_access_token") {
+		authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserTopupComplete,
+			service.AdminUserTopupCompleteContext{TradeNo: req.TradeNo})
+		if authorization == nil {
+			return
+		}
+		auditParams["verification_method"] = authorization.Method
+	}
+
 	// 订单级互斥，防止并发补单
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)
@@ -627,5 +639,11 @@ func AdminCompleteTopUp(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if topUp := model.GetTopUpByTradeNo(req.TradeNo); topUp != nil {
+		auditParams["target_user_id"] = topUp.UserId
+		auditParams["money"] = topUp.Money
+		auditParams["amount"] = topUp.Amount
+	}
+	recordManageAudit(c, "user.topup_complete", auditParams)
 	common.ApiSuccess(c, nil)
 }
