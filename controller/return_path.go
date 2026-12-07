@@ -7,13 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// paymentReturnPath builds a return page on ServerAddress. Use it only where
-// the request host says nothing about the customer's site domain.
-func paymentReturnPath(suffix string) string {
-	base := strings.TrimRight(system_setting.ServerAddress, "/")
-	return base + suffix
-}
-
 // requestSiteAddress is the site domain the customer is using (88api.ai or
 // 88api.net), falling back to ServerAddress.
 func requestSiteAddress(c *gin.Context) string {

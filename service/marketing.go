@@ -796,7 +796,8 @@ func marketingSiteURL(language string) string {
 	return strings.TrimRight(systemEmailSiteURL(), "/")
 }
 
-// ValidateMarketingSiteAddress accepts empty (use ServerAddress) or an https
+// ValidateMarketingSiteAddress checks MarketingChineseSiteAddress and
+// SystemEmailChineseSiteAddress: empty (use ServerAddress) or an https
 // origin without path, query or credentials.
 func ValidateMarketingSiteAddress(value string) error {
 	if value == "" {
@@ -805,7 +806,7 @@ func ValidateMarketingSiteAddress(value string) error {
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil ||
 		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return errors.New("marketing site address must be an https origin such as https://example.com")
+		return errors.New("site address must be an https origin such as https://example.com")
 	}
 	return nil
 }

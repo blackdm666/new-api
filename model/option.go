@@ -193,6 +193,7 @@ func InitOptionMap() {
 	common.OptionMap["ServerAddress"] = ""
 	common.OptionMap["TaskPublicAddress"] = system_setting.TaskPublicAddress
 	common.OptionMap["MarketingChineseSiteAddress"] = system_setting.MarketingChineseSiteAddress
+	common.OptionMap["SystemEmailChineseSiteAddress"] = system_setting.SystemEmailChineseSiteAddress
 	common.OptionMap["WorkerUrl"] = system_setting.WorkerUrl
 	common.OptionMap["WorkerValidKey"] = system_setting.WorkerValidKey
 	common.OptionMap["WorkerAllowHttpImageRequestEnabled"] = strconv.FormatBool(system_setting.WorkerAllowHttpImageRequestEnabled)
@@ -1122,6 +1123,8 @@ func updateOptionMap(key string, value string) (err error) {
 		system_setting.TaskPublicAddress = value
 	case "MarketingChineseSiteAddress":
 		system_setting.MarketingChineseSiteAddress = strings.TrimRight(strings.TrimSpace(value), "/")
+	case "SystemEmailChineseSiteAddress":
+		system_setting.SystemEmailChineseSiteAddress = strings.TrimRight(strings.TrimSpace(value), "/")
 	case "WorkerUrl":
 		system_setting.WorkerUrl = value
 	case "WorkerValidKey":

@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"html"
 	"maps"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	appI18n "github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
 // GetEmailTemplate 读取保存的自定义主题/正文；若 OptionMap 中对应 key 为空，回落到 spec 默认值。
@@ -59,7 +61,43 @@ func RenderEmailByKeyForLang(key string, lang string, vars map[string]string) (s
 	if !ok {
 		return "", ""
 	}
-	return common.RenderPlaceholders(subject, vars), common.RenderPlaceholders(body, vars)
+	subject, body = common.RenderPlaceholders(subject, vars), common.RenderPlaceholders(body, vars)
+	// Verification and password reset links already follow the site the
+	// customer requested from.
+	if key == constant.EmailTemplateKeyAccountVerificationUser || key == constant.EmailTemplateKeyPasswordResetUser {
+		return subject, body
+	}
+	return localizeEmailSiteLinks(subject, lang), localizeEmailSiteLinks(body, lang)
+}
+
+// localizeEmailSiteLinks moves links on ServerAddress to
+// SystemEmailChineseSiteAddress for Chinese recipients (zh-CN, zh-TW or no
+// language): mainland recipients cannot open 88api.ai. Other languages, and
+// an empty setting, keep the text unchanged.
+func localizeEmailSiteLinks(text string, lang string) string {
+	site := strings.TrimRight(strings.TrimSpace(system_setting.SystemEmailChineseSiteAddress), "/")
+	base := systemEmailSiteURL()
+	if site == "" || base == "" || site == base || !isChineseMarketingLanguage(lang) {
+		return text
+	}
+	var out strings.Builder
+	for {
+		i := strings.Index(text, base)
+		if i < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		end := i + len(base)
+		out.WriteString(text[:i])
+		// Only a whole origin: https://88api.ai/x moves, https://88api.ai.example does not.
+		if end < len(text) && (text[end] == '.' || text[end] == '-' || text[end] == '_' ||
+			text[end] >= '0' && text[end] <= '9' || text[end] >= 'a' && text[end] <= 'z' || text[end] >= 'A' && text[end] <= 'Z') {
+			out.WriteString(base)
+		} else {
+			out.WriteString(site)
+		}
+		text = text[end:]
+	}
 }
 
 // PreviewEmailTemplate 用 spec.Variables 中的 Sample 作为占位变量，渲染一份预览。

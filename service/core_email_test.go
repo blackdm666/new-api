@@ -189,6 +189,35 @@ func TestCustomerEmailsUseRequestSite(t *testing.T) {
 	assert.Contains(t, verify, `href="https://88api.net"`)
 }
 
+func TestSystemEmailsUseChineseSiteForChineseRecipients(t *testing.T) {
+	oldServer, oldChinese := system_setting.ServerAddress, system_setting.SystemEmailChineseSiteAddress
+	t.Cleanup(func() {
+		system_setting.ServerAddress, system_setting.SystemEmailChineseSiteAddress = oldServer, oldChinese
+	})
+	system_setting.ServerAddress, system_setting.SystemEmailChineseSiteAddress = "https://88api.ai", "https://88api.net"
+
+	alert := func(lang string) string {
+		data := dto.NewNotify(dto.NotifyTypeQuotaExceed, "Quota warning", "{{value}}\nhttps://88api.ai.example.com",
+			[]any{dto.NotifyLink{URL: "https://88api.ai/wallet", Label: "Top up"}})
+		_, body := BuildSystemAlertEmail(lang, data)
+		return body
+	}
+	for _, lang := range []string{"zh-CN", "zh-TW", ""} {
+		body := alert(lang)
+		assert.Contains(t, body, `href="https://88api.net/wallet"`, lang)
+		assert.NotContains(t, body, "https://88api.ai/", lang)
+		assert.Contains(t, body, "https://88api.ai.example.com", lang)
+	}
+	assert.Contains(t, alert("en"), `href="https://88api.ai/wallet"`)
+
+	// A reset link keeps the site the customer requested from.
+	_, reset := BuildPasswordResetEmail("zh-CN", "a@example.com", "tok", "https://88api.ai")
+	assert.Contains(t, reset, "https://88api.ai/user/reset")
+
+	system_setting.SystemEmailChineseSiteAddress = ""
+	assert.Contains(t, alert("zh-CN"), `href="https://88api.ai/wallet"`)
+}
+
 func TestBuildSystemAlertEmailWrapsDynamicNotificationContent(t *testing.T) {
 	data := dto.NewNotify(
 		dto.NotifyTypeQuotaExceed,
