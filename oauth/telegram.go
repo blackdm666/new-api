@@ -50,11 +50,14 @@ func TelegramConfigurationError() error {
 	return nil
 }
 
-func NewTelegramOAuthFlow() (*TelegramOAuthFlow, error) {
+// NewTelegramOAuthFlow sends Telegram back to the site the login started on
+// (88api.ai or 88api.net, see OAUTH_SITE_HOSTS), otherwise to ServerAddress.
+// Every such callback must be registered in BotFather.
+func NewTelegramOAuthFlow(c *gin.Context) (*TelegramOAuthFlow, error) {
 	if err := TelegramConfigurationError(); err != nil {
 		return nil, err
 	}
-	redirectURI := strings.TrimRight(system_setting.ServerAddress, "/") + "/oauth/telegram"
+	redirectURI := oauthSiteOrigin(c) + "/oauth/telegram"
 	parsed, err := url.Parse(redirectURI)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
 		return nil, ErrTelegramOAuthNotConfigured
@@ -112,8 +115,16 @@ func (p *TelegramProvider) ExchangeToken(ctx context.Context, code string, c *gi
 	flow, ok := value.(*TelegramOAuthFlow)
 	settings := system_setting.GetTelegramSettings()
 	if !ok || flow == nil || flow.CodeVerifier == "" || code == "" ||
-		flow.ClientID != strings.TrimSpace(settings.ClientID) ||
-		flow.RedirectURI != strings.TrimRight(system_setting.ServerAddress, "/")+"/oauth/telegram" {
+		flow.ClientID != strings.TrimSpace(settings.ClientID) {
+		return nil, ErrTelegramOAuthFailed
+	}
+	// The flow is stored server side; still accept only the callbacks this
+	// gateway can issue: ServerAddress or an allowed site domain.
+	redirectAllowed := flow.RedirectURI == strings.TrimRight(system_setting.ServerAddress, "/")+"/oauth/telegram"
+	for _, host := range oauthSiteHosts() {
+		redirectAllowed = redirectAllowed || flow.RedirectURI == "https://"+host+"/oauth/telegram"
+	}
+	if !redirectAllowed {
 		return nil, ErrTelegramOAuthFailed
 	}
 	values := url.Values{
