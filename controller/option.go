@@ -275,7 +275,7 @@ func UpdateOption(c *gin.Context) {
 		}
 		option.Value = strings.TrimSpace(option.Value.(string))
 	}
-	if option.Key == "MarketingChineseSiteAddress" {
+	if option.Key == "MarketingChineseSiteAddress" || option.Key == "SystemEmailChineseSiteAddress" {
 		value := strings.TrimRight(strings.TrimSpace(option.Value.(string)), "/")
 		if err := service.ValidateMarketingSiteAddress(value); err != nil {
 			common.ApiError(c, err)
