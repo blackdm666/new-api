@@ -718,10 +718,15 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	return bytes.NewReader(signTaskMediaURLs(c, info, body)), nil
 }
 
-// signTaskMediaURLs swaps our public reference media URLs in a JSON submit
-// body for short-lived signed storage URLs on channels listed in
-// TaskReferenceMediaSignedChannelIDs. Any failure keeps the original body.
+// signTaskMediaURLs first moves our public media links on earlier media
+// domains (TASK_MEDIA_PUBLIC_ALIAS_BASE_URLS) to the current one for every
+// channel, then swaps them for short-lived signed storage URLs on channels
+// listed in TaskReferenceMediaSignedChannelIDs. Any failure keeps the body.
 func signTaskMediaURLs(c *gin.Context, info *relaycommon.RelayInfo, body []byte) []byte {
+	if canonical, count := service.CanonicalTaskMediaURLsInJSON(body); count > 0 {
+		logger.LogInfo(c, fmt.Sprintf("moved %d reference media URLs to the current media domain", count))
+		body = canonical
+	}
 	if info == nil || !setting.IsTaskReferenceMediaSignedChannel(info.ChannelId) {
 		return body
 	}
