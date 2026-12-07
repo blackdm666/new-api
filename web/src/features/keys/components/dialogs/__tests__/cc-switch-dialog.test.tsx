@@ -97,8 +97,8 @@ describe('CC Switch 88API preset import', () => {
       app: 'claude',
       name: '88API',
       icon: '88api',
-      homepage: 'https://88api.ai',
-      endpoint: 'https://api.88api.ai,https://88api.ai',
+      homepage: 'https://88api.net',
+      endpoint: 'https://api.88api.net,https://88api.net',
       apiKey: 'sk-test-only',
       enabled: 'true',
       usageEnabled: 'true',
@@ -112,19 +112,19 @@ describe('CC Switch 88API preset import', () => {
     {
       label: 'Codex',
       app: 'codex',
-      endpoint: 'https://api.88api.ai/v1,https://88api.ai/v1',
+      endpoint: 'https://api.88api.net/v1,https://88api.net/v1',
       model: 'gpt-6.1-sol',
     },
     {
       label: 'Gemini CLI',
       app: 'gemini',
-      endpoint: 'https://api.88api.ai,https://88api.ai',
+      endpoint: 'https://api.88api.net,https://88api.net',
       model: 'gemini-3.8-flash',
     },
     {
       label: 'Grok Build',
       app: 'grokbuild',
-      endpoint: 'https://api.88api.ai/v1,https://88api.ai/v1',
+      endpoint: 'https://api.88api.net/v1,https://88api.net/v1',
       model: 'grok-4.7',
     },
   ])(
@@ -150,14 +150,14 @@ describe('CC Switch 88API preset import', () => {
     const user = userEvent.setup()
 
     expect(screen.getByText('88API')).toBeVisible()
-    expect(screen.getByText('https://api.88api.ai')).toBeVisible()
+    expect(screen.getByText('https://api.88api.net')).toBeVisible()
     expect(screen.queryByText('Default model')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'Codex' }))
 
-    expect(screen.getByText('https://api.88api.ai/v1')).toBeVisible()
+    expect(screen.getByText('https://api.88api.net/v1')).toBeVisible()
     expect(screen.getByText('Default model')).toBeVisible()
     expect(screen.getByText('gpt-6.1-sol')).toBeVisible()
     expect(
