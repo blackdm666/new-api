@@ -154,7 +154,7 @@ func TestBuildAccountVerificationEmailUsesLocalizedBrandLayout(t *testing.T) {
 	system_setting.ServerAddress = "https://88api.ai/"
 	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
 
-	subject, body := BuildAccountVerificationEmail("zh-CN", "935107")
+	subject, body := BuildAccountVerificationEmail("zh-CN", "935107", "")
 	assert.Contains(t, subject, "邮箱验证码")
 	assert.Contains(t, body, "935107")
 	assert.Contains(t, body, "验证你的邮箱")
@@ -168,12 +168,25 @@ func TestBuildPasswordResetEmailEscapesQueryValues(t *testing.T) {
 	system_setting.ServerAddress = "https://example.com/"
 	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
 
-	subject, body := BuildPasswordResetEmail("en", "alice+ops@example.com", "token/with space")
+	subject, body := BuildPasswordResetEmail("en", "alice+ops@example.com", "token/with space", "")
 	assert.Contains(t, subject, "Reset your")
 	assert.Contains(t, body, "alice%2Bops%40example.com")
 	assert.Contains(t, body, "token%2Fwith+space")
 	assert.Contains(t, body, "Reset password")
 	assert.NotContains(t, body, "{{")
+}
+
+func TestCustomerEmailsUseRequestSite(t *testing.T) {
+	previousAddress := system_setting.ServerAddress
+	system_setting.ServerAddress = "https://88api.ai"
+	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
+
+	_, reset := BuildPasswordResetEmail("en", "a@example.com", "tok", "https://88api.net/")
+	assert.Contains(t, reset, "https://88api.net/user/reset?email=a%40example.com&amp;token=tok")
+	assert.NotContains(t, reset, "88api.ai/user/reset")
+
+	_, verify := BuildAccountVerificationEmail("en", "123456", "https://88api.net")
+	assert.Contains(t, verify, `href="https://88api.net"`)
 }
 
 func TestBuildSystemAlertEmailWrapsDynamicNotificationContent(t *testing.T) {

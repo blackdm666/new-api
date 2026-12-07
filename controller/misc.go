@@ -261,7 +261,7 @@ func SendEmailVerification(c *gin.Context) {
 		return
 	}
 	code := common.GenerateVerificationCode(6)
-	subject, content := service.BuildAccountVerificationEmail(i18n.GetLangFromContext(c), code)
+	subject, content := service.BuildAccountVerificationEmail(i18n.GetLangFromContext(c), code, requestSiteAddress(c))
 	_, err = service.QueueSystemEmail("email-verification:"+common.NewRequestId(), "email_verification", 0, 0, email, subject, content, common.GetTimestamp()+int64(common.VerificationValidMinutes*60))
 	if err != nil {
 		common.ReleaseVerificationSend(email, common.EmailVerificationPurpose)
@@ -304,7 +304,7 @@ func SendPasswordResetEmail(c *gin.Context) {
 		if lang == "" {
 			lang = i18n.GetLangFromContext(c)
 		}
-		subject, content := service.BuildPasswordResetEmail(lang, email, code)
+		subject, content := service.BuildPasswordResetEmail(lang, email, code, requestSiteAddress(c))
 		_, err := service.QueueSystemEmail("password-reset:"+common.NewRequestId(), "password_reset", 0, user.Id, email, subject, content, common.GetTimestamp()+int64(common.VerificationValidMinutes*60))
 		if err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("failed to send password reset email to %s: %s", email, err.Error()))

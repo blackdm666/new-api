@@ -43,12 +43,17 @@ func formatCustomerQuota(quota int) string {
 	return fmt.Sprintf("%s%.*f", symbol, digits, value)
 }
 
-func BuildAccountVerificationEmail(lang string, code string) (string, string) {
+// siteURL is the site the customer requested from (see
+// system_setting.SiteAddressForHost); empty means ServerAddress.
+func BuildAccountVerificationEmail(lang string, code string, siteURL string) (string, string) {
+	if siteURL = strings.TrimRight(strings.TrimSpace(siteURL), "/"); siteURL == "" {
+		siteURL = systemEmailSiteURL()
+	}
 	systemName := common.SystemNameOrDefault()
 	minutes := common.VerificationValidMinutes
 	vars := map[string]string{
 		"system_name":       html.EscapeString(systemName),
-		"server_address":    html.EscapeString(systemEmailSiteURL()),
+		"server_address":    html.EscapeString(siteURL),
 		"email_subject":     coreEmailText(lang, "core_email.verification.subject", map[string]any{"SystemName": systemName}),
 		"heading":           coreEmailText(lang, "core_email.verification.heading"),
 		"intro":             coreEmailText(lang, "core_email.verification.intro"),
@@ -60,10 +65,14 @@ func BuildAccountVerificationEmail(lang string, code string) (string, string) {
 	return RenderEmailByKeyForLang(constant.EmailTemplateKeyAccountVerificationUser, lang, vars)
 }
 
-func BuildPasswordResetEmail(lang string, email string, token string) (string, string) {
+// siteURL is the site the customer requested from; empty means ServerAddress.
+func BuildPasswordResetEmail(lang string, email string, token string, siteURL string) (string, string) {
 	systemName := common.SystemNameOrDefault()
 	minutes := common.VerificationValidMinutes
-	baseURL := systemEmailSiteURL()
+	baseURL := strings.TrimRight(strings.TrimSpace(siteURL), "/")
+	if baseURL == "" {
+		baseURL = systemEmailSiteURL()
+	}
 	resetURL := fmt.Sprintf(
 		"%s/user/reset?email=%s&token=%s",
 		baseURL,
