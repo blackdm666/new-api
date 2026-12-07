@@ -38,21 +38,29 @@ func oauthSiteHosts() []string {
 // exchange: the request's own https origin when its host is an allowed site
 // domain, otherwise ServerAddress.
 func oauthSiteOrigin(c *gin.Context) string {
-	base := strings.TrimRight(system_setting.ServerAddress, "/")
+	if origin, ok := oauthRequestSiteOrigin(c); ok {
+		return origin
+	}
+	return strings.TrimRight(system_setting.ServerAddress, "/")
+}
+
+// oauthRequestSiteOrigin returns the request's https origin and true only when
+// the request host is one of the allowed site domains.
+func oauthRequestSiteOrigin(c *gin.Context) (string, bool) {
 	if c == nil || c.Request == nil {
-		return base
+		return "", false
 	}
 	host := strings.ToLower(strings.TrimSpace(c.Request.Host))
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	if host == "" {
-		return base
+		return "", false
 	}
 	for _, allowed := range oauthSiteHosts() {
 		if host == allowed {
-			return "https://" + host
+			return "https://" + host, true
 		}
 	}
-	return base
+	return "", false
 }

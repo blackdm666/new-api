@@ -113,7 +113,7 @@ func TestPublicVideoPresentationKeepsSnapshotAndOriginalExpiry(t *testing.T) {
 	require.NoError(t, err)
 	for range 2 {
 		require.Equal(t, want, TaskVideoDeliveryURL(context.Background(), task))
-		payload, err := PresentPublicTaskVideo([]byte(`{"url":"old","content":{"video_url":"old"},"metadata":{"custom":"preserved"}}`), task)
+		payload, err := PresentPublicTaskVideo(context.Background(), []byte(`{"url":"old","content":{"video_url":"old"},"metadata":{"custom":"preserved"}}`), task)
 		require.NoError(t, err)
 		var result map[string]any
 		require.NoError(t, common.Unmarshal(payload, &result))

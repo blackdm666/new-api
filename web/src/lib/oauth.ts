@@ -36,11 +36,39 @@ export function indexCustomOAuthBindings(
   return new Map(bindings.map((binding) => [binding.provider_id, binding]))
 }
 
+// Site domains registered as GitHub callbacks. On these the console asks
+// GitHub to return to the domain the customer is on; elsewhere GitHub falls
+// back to the first registered callback.
+const GITHUB_CALLBACK_HOSTS = new Set(['88api.ai', '88api.net'])
+
+export function githubRedirectUri(
+  origin = typeof window !== 'undefined' ? window.location.origin : ''
+): string | undefined {
+  try {
+    const url = new URL(origin)
+    const host = url.hostname.toLowerCase().replace(/\.$/, '')
+    if (url.protocol === 'https:' && GITHUB_CALLBACK_HOSTS.has(host)) {
+      return `https://${host}/oauth/github`
+    }
+  } catch {
+    // not a URL
+  }
+  return undefined
+}
+
 /**
  * Build GitHub OAuth URL
  */
-export function buildGitHubOAuthUrl(clientId: string, state: string): string {
-  return `https://github.com/login/oauth/authorize?client_id=${clientId}&state=${state}&scope=user:email`
+export function buildGitHubOAuthUrl(
+  clientId: string,
+  state: string,
+  origin?: string
+): string {
+  const url = `https://github.com/login/oauth/authorize?client_id=${clientId}&state=${state}&scope=user:email`
+  const redirectUri = githubRedirectUri(origin)
+  return redirectUri
+    ? `${url}&redirect_uri=${encodeURIComponent(redirectUri)}`
+    : url
 }
 
 /**

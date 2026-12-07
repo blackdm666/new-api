@@ -772,8 +772,11 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		"/v1/videos/",
 	)
 
+	// Result links built on ServerAddress follow the domain the customer called.
+	linkCtx := service.WithRequestHost(c.Request.Context(), c.Request.Host)
+
 	// Gemini/Vertex 支持实时查询：用户 fetch 时直接从上游拉取最新状态
-	if realtimeResp := tryRealtimeFetch(c.Request.Context(), originTask, isOpenAIVideoAPI); len(realtimeResp) > 0 {
+	if realtimeResp := tryRealtimeFetch(linkCtx, originTask, isOpenAIVideoAPI); len(realtimeResp) > 0 {
 		respBody = realtimeResp
 		return
 	}
@@ -796,7 +799,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 				}
 				respBody, err = common.Marshal(video)
 				if err == nil {
-					respBody, err = service.PresentPublicTaskVideo(respBody, originTask)
+					respBody, err = service.PresentPublicTaskVideo(linkCtx, respBody, originTask)
 				}
 				if err != nil {
 					taskResp = service.TaskErrorWrapper(err, "convert_to_openai_video_failed", http.StatusInternalServerError)
@@ -809,7 +812,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		if converter, ok := adaptor.(channel.OpenAIVideoConverter); ok {
 			openAIVideoData, err := converter.ConvertToOpenAIVideo(originTask)
 			if err == nil {
-				openAIVideoData, err = service.PresentPublicTaskVideo(openAIVideoData, originTask)
+				openAIVideoData, err = service.PresentPublicTaskVideo(linkCtx, openAIVideoData, originTask)
 			}
 			if err != nil {
 				taskResp = service.TaskErrorWrapper(err, "convert_to_openai_video_failed", http.StatusInternalServerError)
@@ -824,7 +827,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 
 	// 通用 TaskDto 格式
 	publicTask := TaskModel2Dto(originTask)
-	publicTask.ResultURL = service.TaskVideoDeliveryURL(c.Request.Context(), originTask)
+	publicTask.ResultURL = service.TaskVideoDeliveryURL(linkCtx, originTask)
 	HideTaskRouting(publicTask, originTask)
 	publicTask.OfficialTaskID = PublicOfficialTaskID(originTask)
 	// The raw upstream snapshot identifies the provider; ResultURL is the public deliverable.

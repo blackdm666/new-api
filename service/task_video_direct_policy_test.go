@@ -186,7 +186,7 @@ func TestTaskVideoDeliverySkipsProbeForExpiredDirectLink(t *testing.T) {
 	assert.Equal(t, valid.PrivateData.ResultURL, TaskVideoDeliveryURL(context.Background(), valid))
 	assert.Equal(t, 1, probes)
 
-	payload, err := PresentPublicTaskVideo([]byte(`{"id":"task_valid_direct","url":"old"}`), valid)
+	payload, err := PresentPublicTaskVideo(context.Background(), []byte(`{"id":"task_valid_direct","url":"old"}`), valid)
 	require.NoError(t, err)
 	var presented map[string]any
 	require.NoError(t, common.Unmarshal(payload, &presented))
@@ -197,7 +197,7 @@ func TestTaskVideoDeliverySkipsProbeForExpiredDirectLink(t *testing.T) {
 
 	unsigned := &model.Task{TaskID: "task_unsigned_direct", Status: model.TaskStatusSuccess,
 		PrivateData: model.TaskPrivateData{ResultURL: "https://cdn.volces.example/v.mp4"}}
-	payload, err = PresentPublicTaskVideo([]byte(`{"id":"task_unsigned_direct","url":"old","expires_at":123}`), unsigned)
+	payload, err = PresentPublicTaskVideo(context.Background(), []byte(`{"id":"task_unsigned_direct","url":"old","expires_at":123}`), unsigned)
 	require.NoError(t, err)
 	require.NoError(t, common.Unmarshal(payload, &presented))
 	assert.EqualValues(t, 123, presented["expires_at"], "renderer value kept when the link states no expiry")

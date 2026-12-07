@@ -127,6 +127,7 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 			return
 		}
 		contentURL = resolveTaskArtifactDelivery(deliveryContext, task, artifacts, artifact, deliveryProvider, contentURL)
+		contentURL = service.RequestLinkURLForHost(c.Request.Host, contentURL)
 		items = append(items, taskArtifactResponse{
 			Key:        artifact.Key,
 			Type:       artifact.Type,
@@ -140,6 +141,7 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 	}
 	if legacyVideoAvailable(task) {
 		legacyContentURL, buildErr := buildLegacyTaskContentURL(c, task)
+		legacyContentURL = service.RequestLinkURLForHost(c.Request.Host, legacyContentURL)
 		if buildErr != nil {
 			writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_url_error", "Failed to build artifact content URL")
 			return
