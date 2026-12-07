@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { API_KEY_STATUS } from '@/features/keys/constants'
+import { getPublicApiOrigins } from '@/lib/public-api-origin'
 
 export type ChatLinkType = 'web' | 'custom-protocol' | 'fluent'
 
@@ -174,7 +175,7 @@ export function resolveChatUrl({
       id: '88api',
       name: '88API',
       type: 'openai',
-      baseUrl: 'https://api.88api.ai',
+      baseUrl: getPublicApiOrigins().api,
       apiKey: safeApiKey,
     }
     const encoded = encodeURIComponent(toBase64(JSON.stringify(payload)))

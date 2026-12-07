@@ -34,6 +34,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getPublicApiOrigins } from '@/lib/public-api-origin'
 
 import { enableApiKeyUserQuotaQuery } from '../../api'
 import {
@@ -51,9 +52,8 @@ type CCSwitchApp = 'claude' | 'codex' | 'gemini' | 'grokbuild'
 type DialogApp = CCSwitchApp | 'claude-desktop'
 
 type CCSwitchAppPreset = {
-  // CC Switch uses the first endpoint as the base URL and saves the rest as
-  // speed-test candidates, like its preset's endpointCandidates.
-  endpoints: readonly string[]
+  // Path appended to each endpoint origin ('' or '/v1').
+  endpointPath: '' | '/v1'
   // Default model only; any model in the key's group stays usable.
   model?: string
   // Models the key's group must offer for this app to work.
@@ -69,32 +69,40 @@ type CCSwitchAppPreset = {
 // those apps are pointed at the in-app preset instead.
 const CC_SWITCH_PROVIDER = {
   name: '88API',
-  homepage: 'https://88api.ai',
   icon: '88api',
 } as const
 
 const CC_SWITCH_APPS: Record<CCSwitchApp, CCSwitchAppPreset> = {
   claude: {
-    endpoints: ['https://api.88api.ai', 'https://88api.ai'],
+    endpointPath: '',
     modelFamily: 'Claude',
   },
   codex: {
-    endpoints: ['https://api.88api.ai/v1', 'https://88api.ai/v1'],
+    endpointPath: '/v1',
     // Newer than the preset's default model (gpt-5.6-sol) by choice.
     model: 'gpt-6.1-sol',
     modelFamily: 'GPT',
   },
   gemini: {
-    endpoints: ['https://api.88api.ai', 'https://88api.ai'],
+    endpointPath: '',
     model: 'gemini-3.8-flash',
     modelFamily: 'Gemini',
   },
   grokbuild: {
-    endpoints: ['https://api.88api.ai/v1', 'https://88api.ai/v1'],
+    endpointPath: '/v1',
     // Newer than the preset's default model (grok-4.5) by choice.
     model: 'grok-4.7',
     modelFamily: 'Grok',
   },
+}
+
+// CC Switch uses the first endpoint as the base URL and saves the rest as
+// speed-test candidates, like its preset's endpointCandidates. The domain
+// follows the one the console is opened on (88api.net or 88api.ai).
+function getCCSwitchEndpoints(app: CCSwitchApp): string[] {
+  const { api, site } = getPublicApiOrigins()
+  const path = CC_SWITCH_APPS[app].endpointPath
+  return [`${api}${path}`, `${site}${path}`]
 }
 
 // Option order: the two Claude apps share the first row.
@@ -117,8 +125,8 @@ function buildCCSwitchURL(
   params.set('app', app)
   params.set('name', CC_SWITCH_PROVIDER.name)
   params.set('icon', CC_SWITCH_PROVIDER.icon)
-  params.set('homepage', CC_SWITCH_PROVIDER.homepage)
-  params.set('endpoint', preset.endpoints.join(','))
+  params.set('homepage', getPublicApiOrigins().site)
+  params.set('endpoint', getCCSwitchEndpoints(app).join(','))
   params.set('apiKey', apiKey)
   if (preset.model) params.set('model', preset.model)
   params.set('enabled', 'true')
@@ -173,6 +181,8 @@ export function CCSwitchDialog(props: Props) {
     ? props.tokenKey
     : `sk-${props.tokenKey}`
   const preset = app === 'claude-desktop' ? null : CC_SWITCH_APPS[app]
+  const baseUrl =
+    app === 'claude-desktop' ? null : getCCSwitchEndpoints(app)[0]
   let groupLabel = props.group.trim()
   if (!groupLabel) groupLabel = t('Follow user group')
   if (groupLabel === 'auto') groupLabel = t('Cross-group')
@@ -297,7 +307,7 @@ export function CCSwitchDialog(props: Props) {
               <dt className='text-muted-foreground shrink-0'>
                 {t('Base URL')}
               </dt>
-              <dd className='font-mono break-all'>{preset.endpoints[0]}</dd>
+              <dd className='font-mono break-all'>{baseUrl}</dd>
             </div>
             {preset.model && (
               <div className='flex justify-between gap-4'>

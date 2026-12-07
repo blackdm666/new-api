@@ -78,7 +78,7 @@ describe('resolveChatUrl', () => {
       id: '88api',
       name: '88API',
       type: 'openai',
-      baseUrl: 'https://api.88api.ai',
+      baseUrl: 'https://api.88api.net',
       apiKey: 'sk-test-only',
     })
   })
