@@ -59,6 +59,12 @@ func (p *GitHubProvider) ExchangeToken(ctx context.Context, code string, c *gin.
 		"client_secret": common.GitHubClientSecret,
 		"code":          code,
 	}
+	// The console sends redirect_uri=<its own origin>/oauth/github only on the
+	// site domains, so GitHub returns the customer to the domain they started
+	// on. GitHub requires the same redirect_uri here when one was authorized.
+	if origin, ok := oauthRequestSiteOrigin(c); ok {
+		values["redirect_uri"] = origin + "/oauth/github"
+	}
 	jsonData, err := json.Marshal(values)
 	if err != nil {
 		return nil, err

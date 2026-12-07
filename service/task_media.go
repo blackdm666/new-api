@@ -58,11 +58,14 @@ func PublicTaskVideoURL(task *model.Task) (string, error) {
 
 // PresentPublicTaskVideo applies one delivery policy after any model renderer.
 // Provider metadata is retained; known result URL slots point to our one copy.
-func PresentPublicTaskVideo(payload []byte, task *model.Task) ([]byte, error) {
+func PresentPublicTaskVideo(ctx context.Context, payload []byte, task *model.Task) ([]byte, error) {
 	if !TaskMediaPublicEnabled() || task == nil || task.Status != model.TaskStatusSuccess {
 		return payload, nil
 	}
-	publicURL := TaskVideoDeliveryURL(context.Background(), task)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	publicURL := TaskVideoDeliveryURL(ctx, task)
 	var value map[string]any
 	if err := common.Unmarshal(payload, &value); err != nil || value == nil {
 		return nil, errors.New("invalid video result response")

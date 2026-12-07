@@ -37,19 +37,38 @@ func siteLinkHosts() []string {
 // one, the link uses that site domain over https; otherwise ServerAddress.
 // Background jobs have no request and should keep using ServerAddress.
 func SiteAddressForHost(host string) string {
-	base := strings.TrimRight(strings.TrimSpace(ServerAddress), "/")
+	if _, site, ok := siteLinkHost(host); ok {
+		return "https://" + site
+	}
+	return strings.TrimRight(strings.TrimSpace(ServerAddress), "/")
+}
+
+// RequestHostAddress returns https://<host> when host is a site domain or a
+// subdomain of one (for example https://api.88api.net), keeping the
+// subdomain; ok is false for any other host.
+func RequestHostAddress(host string) (string, bool) {
+	normalized, _, ok := siteLinkHost(host)
+	if !ok {
+		return "", false
+	}
+	return "https://" + normalized, true
+}
+
+// siteLinkHost normalizes host (lower case, no port, no trailing dot) and
+// reports the site domain it belongs to.
+func siteLinkHost(host string) (normalized string, site string, ok bool) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	host = strings.TrimSuffix(host, ".")
 	if host == "" {
-		return base
+		return "", "", false
 	}
-	for _, site := range siteLinkHosts() {
-		if host == site || strings.HasSuffix(host, "."+site) {
-			return "https://" + site
+	for _, s := range siteLinkHosts() {
+		if host == s || strings.HasSuffix(host, "."+s) {
+			return host, s, true
 		}
 	}
-	return base
+	return "", "", false
 }

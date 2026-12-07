@@ -14,7 +14,12 @@ import (
 
 // TaskVideoDeliveryURL is presentation-only: it never archives, renews or
 // changes the provider snapshot. Internal download code still uses GetResultURL.
+// A link on ServerAddress follows the request host stored by WithRequestHost.
 func TaskVideoDeliveryURL(ctx context.Context, task *model.Task) string {
+	return RequestLinkURL(ctx, taskVideoDeliveryURL(ctx, task))
+}
+
+func taskVideoDeliveryURL(ctx context.Context, task *model.Task) string {
 	if task == nil {
 		return ""
 	}
