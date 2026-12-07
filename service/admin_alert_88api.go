@@ -176,6 +176,17 @@ func AdminAuditAlertKind(entry model.AuditLog) string {
 	if entry.Action == "channel.update" && channelUpdateIsRoutine(entry) {
 		return ""
 	}
+	// The user editor saves the whole form, so user.update is also written when
+	// nothing sensitive changed. Only a group change, a password reset, a new
+	// permission matrix or a new inviter is worth an email.
+	if entry.Action == "user.update" && entry.Other.Op != nil {
+		params := entry.Other.Op.Params
+		_, groupChanged := params["group_to"]
+		_, inviterChanged := params["inviter_id"]
+		if !groupChanged && !inviterChanged && params["password_reset"] != true && params["admin_permissions_updated"] != true {
+			return ""
+		}
+	}
 	return adminAlertKindOperation
 }
 
