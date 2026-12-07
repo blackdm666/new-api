@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -257,7 +259,7 @@ func TestCreateMarketingRetryCampaignQueuesOnlySelectedUntrackedDelivery(t *test
 }
 
 func TestFixedMarketingTemplateEscapesCustomContentAndUsesFixedLink(t *testing.T) {
-	body := RenderFixedMarketingEmail(`<script>alert("x")</script>`, "<img src=x onerror=alert(1)>\nhello", "https://example.com/wallet", "Top up")
+	body := RenderFixedMarketingEmail(`<script>alert("x")</script>`, "<img src=x onerror=alert(1)>\nhello", "https://example.com/wallet", "en")
 	assert.NotContains(t, body, "<script>")
 	assert.NotContains(t, body, "<img")
 	assert.Contains(t, body, "&lt;script&gt;")
@@ -277,6 +279,66 @@ func TestPreviewMarketingEmailUsesAnnouncementLayoutAndLink(t *testing.T) {
 	assert.Contains(t, body, "公告正文")
 	assert.Contains(t, body, "/dashboard/overview#announcements")
 	assert.Contains(t, body, "新公告预览")
+}
+
+func setMarketingSites(t *testing.T, server, chinese string) {
+	t.Helper()
+	oldServer, oldChinese := system_setting.ServerAddress, system_setting.MarketingChineseSiteAddress
+	t.Cleanup(func() {
+		system_setting.ServerAddress, system_setting.MarketingChineseSiteAddress = oldServer, oldChinese
+	})
+	system_setting.ServerAddress, system_setting.MarketingChineseSiteAddress = server, chinese
+}
+
+func TestMarketingSiteURLUsesChineseSiteForChineseRecipients(t *testing.T) {
+	setMarketingSites(t, "https://88api.ai/", "https://88api.net")
+	for _, language := range []string{"zh-CN", "zh", "zh-TW", ""} {
+		assert.Equal(t, "https://88api.net", marketingSiteURL(language), language)
+	}
+	for _, language := range []string{"en", "ru", "ja"} {
+		assert.Equal(t, "https://88api.ai", marketingSiteURL(language), language)
+	}
+	body := RenderFixedMarketingEmail("s", "b", "https://88api.net/api/marketing/c/x", "zh-CN")
+	assert.Contains(t, body, `<a href="https://88api.net" style`)
+	assert.NotContains(t, body, "88api.ai")
+	body = RenderFixedMarketingEmail("s", "b", "https://88api.ai/api/marketing/c/x", "en")
+	assert.NotContains(t, body, "88api.net")
+
+	setMarketingSites(t, "https://88api.ai", "")
+	assert.Equal(t, "https://88api.ai", marketingSiteURL("zh-CN"))
+}
+
+func TestMarketingClickTargetFollowsRecipientLanguage(t *testing.T) {
+	truncate(t)
+	setMarketingSites(t, "https://88api.ai", "https://88api.net")
+	campaign := &model.MarketingCampaign{
+		Name: "click site", Scene: model.MarketingSceneCustom, Status: model.MarketingCampaignStatusRunning,
+		AudienceRule: `{}`, LocalizedContent: `{}`, ActionPath: "/wallet",
+	}
+	require.NoError(t, model.CreateMarketingCampaign(campaign))
+	for i, tc := range []struct{ language, want string }{
+		{"zh-CN", "https://88api.net/wallet"},
+		{"en", "https://88api.ai/wallet"},
+	} {
+		token := fmt.Sprintf("click-site-token-%d", i)
+		require.NoError(t, model.DB.Create(&model.MarketingRecipient{
+			CampaignId: campaign.Id, UserId: 100 + i, DedupeKey: token, Language: tc.language,
+			RecipientMasked: "a***@example.com", ClickTokenHash: hashMarketingToken(token),
+			Status: model.MarketingRecipientStatusDelivered,
+		}).Error)
+		target, err := MarketingClickTarget(token)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, target, tc.language)
+	}
+}
+
+func TestValidateMarketingSiteAddress(t *testing.T) {
+	for _, ok := range []string{"", "https://88api.net", "https://88api.net/"} {
+		assert.NoError(t, ValidateMarketingSiteAddress(ok), ok)
+	}
+	for _, bad := range []string{"http://88api.net", "88api.net", "https://88api.net/x", "https://88api.net?a=1", "https://u@88api.net"} {
+		assert.Error(t, ValidateMarketingSiteAddress(bad), bad)
+	}
 }
 
 func TestSingleTopUpWinbackLinksToModelCatalog(t *testing.T) {

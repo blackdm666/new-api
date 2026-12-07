@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -225,7 +226,6 @@ func CreateMarketingRetryCampaign(sourceCampaignId int, deliveryIds []int, name 
 		}
 		result.CampaignId = retryCampaign.Id
 		contentByLanguage := map[string]model.MarketingLocalizedContent{}
-		siteURL := strings.TrimRight(systemEmailSiteURL(), "/")
 		for _, sourceDelivery := range sourceDeliveries {
 			sourceRecipient, ok := recipientsByDelivery[sourceDelivery.Id]
 			if !ok {
@@ -263,11 +263,11 @@ func CreateMarketingRetryCampaign(sourceCampaignId int, deliveryIds []int, name 
 			if err := tx.Create(retryRecipient).Error; err != nil {
 				return err
 			}
-			clickURL := siteURL + "/api/marketing/c/" + url.PathEscape(token)
+			clickURL := marketingSiteURL(language) + "/api/marketing/c/" + url.PathEscape(token)
 			delivery := &model.EmailDelivery{
 				DeliveryKey: "marketing:" + dedupe, Category: "marketing_custom", SMTPProfile: "marketing", SMTPChannel: "marketing",
 				RelatedId: retryCampaign.Id, UserId: user.Id, Recipient: email, RecipientMasked: maskMarketingEmail(email),
-				Subject: content.Subject, Body: RenderFixedMarketingEmail(content.Subject, content.Body, clickURL, marketingActionLabel(language)),
+				Subject: content.Subject, Body: RenderFixedMarketingEmail(content.Subject, content.Body, clickURL, language),
 				Priority: model.EmailPriorityMarketing, State: model.EmailDeliveryStatusQueued, NextAttemptTime: now,
 				ExpiresTime: now + int64(marketingDispatchExpiry.Seconds()),
 			}
@@ -568,8 +568,8 @@ func dispatchPendingMarketingRecipients(ctx context.Context, now int64) error {
 			_ = model.SkipMarketingRecipient(recipient.Id, err.Error())
 			continue
 		}
-		clickURL := strings.TrimRight(systemEmailSiteURL(), "/") + "/api/marketing/c/" + url.PathEscape(token)
-		body := RenderFixedMarketingEmail(content.Subject, content.Body, clickURL, marketingActionLabel(recipient.Language))
+		clickURL := marketingSiteURL(recipient.Language) + "/api/marketing/c/" + url.PathEscape(token)
+		body := RenderFixedMarketingEmail(content.Subject, content.Body, clickURL, recipient.Language)
 		expiresAt := now + int64(marketingCampaignDispatchExpiry(campaign).Seconds())
 		delivery, err := QueueMarketingEmail("marketing:"+recipient.DedupeKey, "marketing_"+campaign.Scene, campaign.Id, user.Id, user.Email, content.Subject, body, expiresAt)
 		if err != nil {
@@ -717,9 +717,12 @@ func expireMarketingEmailDelivery(delivery *model.EmailDelivery, recipient *mode
 	return false, nil
 }
 
-func RenderFixedMarketingEmail(subject string, content string, actionURL string, actionLabel string) string {
+// RenderFixedMarketingEmail renders the marketing layout. language picks the
+// button label and the site address (see marketingSiteURL).
+func RenderFixedMarketingEmail(subject string, content string, actionURL string, language string) string {
+	actionLabel := marketingActionLabel(language)
 	systemName := html.EscapeString(common.SystemNameOrDefault())
-	siteURL := html.EscapeString(systemEmailSiteURL())
+	siteURL := html.EscapeString(marketingSiteURL(language))
 	safeSubject := html.EscapeString(subject)
 	safeContent := strings.ReplaceAll(html.EscapeString(content), "\n", "<br>")
 	safeActionURL := html.EscapeString(actionURL)
@@ -732,8 +735,8 @@ func PreviewMarketingEmail(localizedContent string, language string, scene strin
 	if err != nil {
 		return "", "", err
 	}
-	actionURL := strings.TrimRight(systemEmailSiteURL(), "/") + marketingActionPath(scene)
-	body := RenderFixedMarketingEmail(content.Subject, content.Body, actionURL, marketingActionLabel(language))
+	actionURL := marketingSiteURL(language) + marketingActionPath(scene)
+	body := RenderFixedMarketingEmail(content.Subject, content.Body, actionURL, language)
 	return content.Subject, body, nil
 }
 
@@ -745,7 +748,7 @@ func SendMarketingTestEmail(root *model.User, localizedContent string, language 
 	if err != nil {
 		return err
 	}
-	body := RenderFixedMarketingEmail(content.Subject, content.Body, strings.TrimRight(systemEmailSiteURL(), "/")+"/wallet", marketingActionLabel(language))
+	body := RenderFixedMarketingEmail(content.Subject, content.Body, marketingSiteURL(language)+"/wallet", language)
 	_, err = QueueSystemEmail("marketing-test:"+common.NewRequestId(), "email_preview", 0, root.Id, root.Email, "[TEST] "+content.Subject, body, common.GetTimestamp()+3600)
 	return err
 }
@@ -771,7 +774,40 @@ func MarketingClickTarget(token string) (string, error) {
 	if err := model.RecordMarketingClick(recipient); err != nil {
 		return "", err
 	}
-	return strings.TrimRight(systemEmailSiteURL(), "/") + path, nil
+	return marketingSiteURL(recipient.Language) + path, nil
+}
+
+// isChineseMarketingLanguage covers zh-CN, zh-TW and recipients without a
+// language (rendered in Chinese).
+func isChineseMarketingLanguage(language string) bool {
+	language = normalizeMarketingLanguage(language)
+	return language == "zh-CN" || language == "zh-TW"
+}
+
+// marketingSiteURL is the site address for links in a marketing email:
+// MarketingChineseSiteAddress for Chinese recipients when it is set,
+// ServerAddress otherwise. Mainland recipients cannot open 88api.ai.
+func marketingSiteURL(language string) string {
+	if isChineseMarketingLanguage(language) {
+		if site := strings.TrimRight(strings.TrimSpace(system_setting.MarketingChineseSiteAddress), "/"); site != "" {
+			return site
+		}
+	}
+	return strings.TrimRight(systemEmailSiteURL(), "/")
+}
+
+// ValidateMarketingSiteAddress accepts empty (use ServerAddress) or an https
+// origin without path, query or credentials.
+func ValidateMarketingSiteAddress(value string) error {
+	if value == "" {
+		return nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("marketing site address must be an https origin such as https://example.com")
+	}
+	return nil
 }
 
 func PreviewMarketingAudience(rule model.MarketingAudienceRule) (int64, error) {
