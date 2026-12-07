@@ -275,6 +275,14 @@ func UpdateOption(c *gin.Context) {
 		}
 		option.Value = strings.TrimSpace(option.Value.(string))
 	}
+	if option.Key == "MarketingChineseSiteAddress" {
+		value := strings.TrimRight(strings.TrimSpace(option.Value.(string)), "/")
+		if err := service.ValidateMarketingSiteAddress(value); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		option.Value = value
+	}
 	if option.Key == "TaskPublicAddress" && option.Value.(string) != "" {
 		if err := service.ValidateTaskArtifactBaseURL(option.Value.(string)); err != nil {
 			common.ApiError(c, err)
