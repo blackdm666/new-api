@@ -120,13 +120,15 @@ export function AffiliatePayouts() {
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
             <SelectItem value='all'>{t('All statuses')}</SelectItem>
-            {Object.entries(AFFILIATE_PAYOUT_STATUS_META).map(
-              ([value, meta]) => (
+            {Object.entries(AFFILIATE_PAYOUT_STATUS_META)
+              .filter(
+                ([value]) => Number(value) !== AFFILIATE_PAYOUT_STATUS.CLOSED
+              )
+              .map(([value, meta]) => (
                 <SelectItem key={value} value={value}>
                   {t(meta.labelKey)}
                 </SelectItem>
-              )
-            )}
+              ))}
           </SelectContent>
         </Select>
       </div>

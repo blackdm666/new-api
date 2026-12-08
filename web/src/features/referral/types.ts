@@ -251,6 +251,9 @@ export const AFFILIATE_PAYOUT_STATUS = {
   REJECTED: 4,
   CANCELLED: 5,
   PROCESSING: 6,
+  // Closed by an administrator without payout; the API presents it to the
+  // applicant as approved, so it only appears in admin views.
+  CLOSED: 7,
 } as const
 
 export type AffiliatePayoutStatus =

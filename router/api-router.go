@@ -213,6 +213,7 @@ func SetApiRouter(router *gin.Engine) {
 			affiliateAdminRoute.GET("/payout-provider", controller.GetAdminAffiliateAlipayPayoutStatus)
 			affiliateAdminRoute.POST("/payouts/:id/approve", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ApproveAffiliatePayout)
 			affiliateAdminRoute.POST("/payouts/:id/reject", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.RejectAffiliatePayout)
+			affiliateAdminRoute.POST("/payouts/:id/close", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.CloseAffiliatePayout)
 			affiliateAdminRoute.POST("/payouts/:id/paid", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.MarkAffiliatePayoutPaid)
 			affiliateAdminRoute.POST("/payouts/:id/alipay", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.PayAffiliatePayoutWithAlipay)
 			affiliateAdminRoute.POST("/payouts/:id/alipay/status", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.RefreshAffiliatePayoutAlipayStatus)
