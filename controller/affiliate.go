@@ -241,8 +241,9 @@ func GetAffiliatePayouts(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	status, _ := strconv.Atoi(c.Query("status"))
 	rows, total, err := model.ListAffiliatePayouts(model.AffiliatePayoutQueryOptions{
-		UserId: c.GetInt("id"),
-		Status: status,
+		UserId:                  c.GetInt("id"),
+		Status:                  status,
+		PresentClosedAsApproved: true,
 	}, pageInfo)
 	if err != nil {
 		common.ApiError(c, err)
@@ -407,6 +408,26 @@ func reviewAffiliatePayout(c *gin.Context, approve bool) {
 	} else {
 		service.QueueAffiliatePayoutResult(id, "rejected")
 	}
+	common.ApiSuccess(c, gin.H{"updated": true})
+}
+
+// CloseAffiliatePayout closes a payout without paying it and without
+// notifying the user; the amount stays frozen.
+func CloseAffiliatePayout(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidId)
+		return
+	}
+	payload := affiliatePayoutRejectPayload{}
+	_ = c.ShouldBindJSON(&payload)
+	if affiliatePayoutError(c, model.CloseAffiliatePayout(id, c.GetInt("id"), payload.Reason)) {
+		return
+	}
+	recordManageAudit(c, "affiliate.payout.close", map[string]any{
+		"payout_id": id,
+		"note":      strings.TrimSpace(payload.Reason),
+	})
 	common.ApiSuccess(c, gin.H{"updated": true})
 }
 

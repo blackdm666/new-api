@@ -46,6 +46,7 @@ var accessToken88APIRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/affiliate/admin/payout-provider":                  accessTokenScopeRule("billing:read"),
 	"POST /api/affiliate/admin/payouts/:id/approve":             accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/payouts/:id/reject":              accessTokenScopeRule("billing:write"),
+	"POST /api/affiliate/admin/payouts/:id/close":               accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/payouts/:id/paid":                accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/payouts/:id/alipay":              accessTokenSessionRule,
 	"POST /api/affiliate/admin/payouts/:id/alipay/status":       accessTokenScopeRule("billing:write"),

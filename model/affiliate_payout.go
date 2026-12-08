@@ -19,6 +19,11 @@ const (
 	AffiliatePayoutStatusRejected   = 4
 	AffiliatePayoutStatusCancelled  = 5
 	AffiliatePayoutStatusProcessing = 6
+	// AffiliatePayoutStatusClosed marks a payout an administrator closed
+	// without paying it. The amount stays frozen and never returns to the
+	// available balance, the user is not notified, and the user-facing API
+	// keeps presenting it as approved for payout.
+	AffiliatePayoutStatusClosed = 7
 
 	AffiliatePayoutMinimumCents  = int64(10000)
 	AffiliatePayoutSettlementDay = 10
@@ -106,6 +111,9 @@ type AffiliatePayoutQueryOptions struct {
 	UserId              int
 	Status              int
 	Keyword             string
+	// PresentClosedAsApproved lists closed payouts under the approved status,
+	// for user-facing views that must not reveal a silent close.
+	PresentClosedAsApproved bool
 }
 
 type AffiliatePayoutSummary struct {
@@ -257,6 +265,36 @@ func ReviewAffiliatePayout(id int, operatorId int, approve bool, reason string) 
 		}
 		updates["status"] = AffiliatePayoutStatusRejected
 		updates["reject_reason"] = reason
+		return tx.Model(payout).Updates(updates).Error
+	})
+}
+
+// CloseAffiliatePayout closes a pending or approved payout without paying it.
+// The amount is forfeited: it stays in FrozenCents and is never restored to
+// the available balance. No user notification is sent for this transition.
+func CloseAffiliatePayout(id int, operatorId int, note string) error {
+	note = strings.TrimSpace(note)
+	if len([]rune(note)) > 500 {
+		return ErrAffiliatePayoutStatusInvalid
+	}
+	now := affiliatePayoutNow().Unix()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		payout, err := lockAffiliatePayout(tx, id)
+		if err != nil {
+			return err
+		}
+		if payout.Status != AffiliatePayoutStatusPending && payout.Status != AffiliatePayoutStatusApproved {
+			return ErrAffiliatePayoutStatusInvalid
+		}
+		updates := map[string]any{
+			"status":         AffiliatePayoutStatusClosed,
+			"operator_id":    operatorId,
+			"reject_reason":  note,
+			"cancelled_time": now,
+		}
+		if payout.ReviewedTime == 0 {
+			updates["reviewed_time"] = now
+		}
 		return tx.Model(payout).Updates(updates).Error
 	})
 }
@@ -427,7 +465,10 @@ func ListAffiliatePayouts(options AffiliatePayoutQueryOptions, pageInfo *common.
 	if options.UserId > 0 {
 		query = query.Where("affiliate_payouts.user_id = ?", options.UserId)
 	}
-	if options.Status > 0 {
+	switch {
+	case options.PresentClosedAsApproved && (options.Status == AffiliatePayoutStatusApproved || options.Status == AffiliatePayoutStatusClosed):
+		query = query.Where("affiliate_payouts.status IN (?, ?)", AffiliatePayoutStatusApproved, AffiliatePayoutStatusClosed)
+	case options.Status > 0:
 		query = query.Where("affiliate_payouts.status = ?", options.Status)
 	}
 	if keyword := strings.TrimSpace(options.Keyword); keyword != "" {
@@ -448,6 +489,16 @@ func ListAffiliatePayouts(options AffiliatePayoutQueryOptions, pageInfo *common.
 	rows := []*AffiliatePayout{}
 	if err := query.Order("affiliate_payouts.id DESC").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&rows).Error; err != nil {
 		return nil, 0, err
+	}
+	if options.PresentClosedAsApproved {
+		for _, payout := range rows {
+			if payout.Status != AffiliatePayoutStatusClosed {
+				continue
+			}
+			payout.Status = AffiliatePayoutStatusApproved
+			payout.RejectReason = ""
+			payout.CancelledTime = 0
+		}
 	}
 	return rows, total, nil
 }

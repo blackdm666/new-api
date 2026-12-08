@@ -355,6 +355,18 @@ export async function rejectAffiliatePayout(
   unwrap(response.data)
 }
 
+// Closing a payout forfeits the amount without paying it or notifying the user.
+export async function closeAffiliatePayout(
+  id: number,
+  reason: string
+): Promise<void> {
+  const response = await api.post<ApiResponse<unknown>>(
+    `/api/affiliate/admin/payouts/${id}/close`,
+    { reason }
+  )
+  unwrap(response.data)
+}
+
 // Settling a payout needs a single-use `admin.affiliate.payout.settle` proof,
 // so the request must never be replayed by the auth-refresh interceptor.
 function payoutSettleProofConfig(proofToken: string) {

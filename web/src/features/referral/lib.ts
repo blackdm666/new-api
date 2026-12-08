@@ -78,6 +78,10 @@ export const AFFILIATE_PAYOUT_STATUS_META: Record<
     labelKey: 'Paying via Alipay',
     className: 'border-violet-500/40 bg-violet-500/10 text-violet-600',
   },
+  [AFFILIATE_PAYOUT_STATUS.CLOSED]: {
+    labelKey: 'Closed without payout',
+    className: 'border-muted-foreground/30 bg-muted text-muted-foreground',
+  },
 }
 
 export const AFFILIATE_TRANSFER_STATUS_META: Record<

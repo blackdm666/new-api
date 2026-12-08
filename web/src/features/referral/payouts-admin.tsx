@@ -22,6 +22,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import {
+  Ban,
   Banknote,
   Check,
   ChevronDown,
@@ -81,6 +82,7 @@ import {
   payAffiliatePayoutWithAlipay,
   refreshAffiliatePayoutAlipayStatus,
   rejectAffiliatePayout,
+  closeAffiliatePayout,
 } from './api'
 import { AFFILIATE_PAYOUT_STATUS_META, formatCents } from './lib'
 import { OverflowNote } from './overflow-note'
@@ -92,7 +94,7 @@ import {
 
 const PAGE_SIZE = 10
 
-export type ReviewAction = 'approve' | 'reject' | 'manual' | 'alipay'
+export type ReviewAction = 'approve' | 'reject' | 'close' | 'manual' | 'alipay'
 
 export function AffiliatePayoutManagement() {
   const { t } = useTranslation()
@@ -151,6 +153,9 @@ export function AffiliatePayoutManagement() {
       } else if (action === 'reject') {
         await rejectAffiliatePayout(item.id, reason.trim())
         toast.success(t('Payout rejected'))
+      } else if (action === 'close') {
+        await closeAffiliatePayout(item.id, reason.trim())
+        toast.success(t('Payout closed without payout'))
       } else {
         // Paying out money needs a fresh identity check bound to this payout.
         closeDialog()
@@ -208,6 +213,9 @@ export function AffiliatePayoutManagement() {
   } else if (target?.action === 'reject') {
     dialogTitle = t('Reject payout')
     dialogConfirmText = t('Reject')
+  } else if (target?.action === 'close') {
+    dialogTitle = t('Close without payout')
+    dialogConfirmText = t('Close without payout')
   } else if (target?.action === 'alipay') {
     dialogTitle = t('Confirm Alipay direct payout')
     dialogConfirmText = t('Pay with Alipay')
@@ -418,6 +426,13 @@ export function AffiliatePayoutManagement() {
                   )}
                 </p>
               ) : null}
+              {target.action === 'close' ? (
+                <p>
+                  {t(
+                    'The amount stays frozen and is never returned to the user balance. The user is not notified and keeps seeing this application as approved for payout.'
+                  )}
+                </p>
+              ) : null}
               {target.action === 'alipay' ? (
                 <p>
                   {t(
@@ -431,15 +446,17 @@ export function AffiliatePayoutManagement() {
           )
         }
         confirmText={dialogConfirmText}
-        destructive={target?.action === 'reject'}
+        destructive={target?.action === 'reject' || target?.action === 'close'}
         isLoading={submitting}
         disabled={actionDisabled}
         handleConfirm={() => void submitAction()}
       >
-        {target?.action === 'reject' ? (
+        {target?.action === 'reject' || target?.action === 'close' ? (
           <div className='space-y-2'>
             <Label htmlFor='payout-reject-reason'>
-              {t('Rejection reason')}
+              {target.action === 'close'
+                ? t('Internal note (optional)')
+                : t('Rejection reason')}
             </Label>
             <Textarea
               id='payout-reject-reason'
@@ -548,6 +565,15 @@ export function PayoutAdminRow(props: {
               <X className='size-4' />
               {t('Reject')}
             </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              aria-label={t('Close without payout')}
+              title={t('Close without payout')}
+              onClick={() => props.onAction('close')}
+            >
+              <Ban className='size-4' />
+            </Button>
           </div>
         ) : null}
         {props.item.status === AFFILIATE_PAYOUT_STATUS.APPROVED ? (
@@ -573,6 +599,13 @@ export function PayoutAdminRow(props: {
               >
                 <WalletCards className='size-4' />
                 {t('Alipay direct payout')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant='destructive'
+                onClick={() => props.onAction('close')}
+              >
+                <Ban className='size-4' />
+                {t('Close without payout')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

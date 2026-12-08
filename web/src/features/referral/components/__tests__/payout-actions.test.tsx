@@ -124,7 +124,9 @@ describe('administrator payout actions', () => {
     await act(async () => findMenuItem('Manual payout').click())
     await openPayoutMenu(container)
     await act(async () => findMenuItem('Alipay direct payout').click())
-    assert.deepEqual(actions, ['manual', 'alipay'])
+    await openPayoutMenu(container)
+    await act(async () => findMenuItem('Close without payout').click())
+    assert.deepEqual(actions, ['manual', 'alipay', 'close'])
     assert.doesNotMatch(container.textContent ?? '', /Payment reference/)
     await act(async () => root.unmount())
     container.remove()
@@ -302,6 +304,70 @@ describe('administrator payout actions', () => {
       container.textContent ?? '',
       /Alipay response verification failed/
     )
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('offers closing without payout beside review actions for a pending application', async () => {
+    const actions: string[] = []
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <table>
+            <tbody>
+              <PayoutAdminRow
+                item={{
+                  ...basePayout,
+                  status: AFFILIATE_PAYOUT_STATUS.PENDING,
+                }}
+                directPayoutAvailable
+                refreshing={false}
+                onAction={(action) => actions.push(action)}
+                onRefresh={() => {}}
+              />
+            </tbody>
+          </table>
+        </I18nextProvider>
+      )
+    })
+
+    const closeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close without payout"]'
+    )
+    assert.ok(closeButton)
+    await act(async () => closeButton.click())
+    assert.deepEqual(actions, ['close'])
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('shows closed applications without any settlement action', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <table>
+            <tbody>
+              <PayoutAdminRow
+                item={{ ...basePayout, status: AFFILIATE_PAYOUT_STATUS.CLOSED }}
+                directPayoutAvailable
+                refreshing={false}
+                onAction={() => {}}
+                onRefresh={() => {}}
+              />
+            </tbody>
+          </table>
+        </I18nextProvider>
+      )
+    })
+
+    assert.match(container.textContent ?? '', /Closed without payout/)
+    assert.doesNotMatch(container.textContent ?? '', /Settle payout/)
     await act(async () => root.unmount())
     container.remove()
   })

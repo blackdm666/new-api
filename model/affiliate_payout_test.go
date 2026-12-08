@@ -2,12 +2,18 @@ package model
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func setupAffiliatePayoutTest(t *testing.T, availableLocalAmount int) *User {
@@ -271,4 +277,143 @@ func TestAffiliatePayoutDefinitiveFailureAllowsNewAttemptReference(t *testing.T)
 	assert.True(t, newAttempt)
 	assert.Equal(t, 2, second.PaymentAttempt)
 	assert.NotEqual(t, first.PaymentReference, second.PaymentReference)
+}
+
+func TestAffiliatePayoutCloseDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			kind := common.DatabaseTypeSQLite
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(filepath.Join(t.TempDir(), "payout-close.db"))
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+				kind = common.DatabaseTypeMySQL
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+				kind = common.DatabaseTypePostgreSQL
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			oldDB, oldLog := DB, LOG_DB
+			oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			DB, LOG_DB = db, db
+			common.SetDatabaseTypes(kind, kind)
+			initCol()
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() {
+				DB, LOG_DB = oldDB, oldLog
+				common.SetDatabaseTypes(oldMain, oldLogType)
+				initCol()
+				_ = sqlDB.Close()
+			})
+			require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliatePayout{}))
+			for _, table := range []any{&AffiliatePayout{}, &AffiliateAccount{}, &User{}} {
+				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
+			}
+			originalQuotaPerUnit := common.QuotaPerUnit
+			common.QuotaPerUnit = 500_000
+			t.Cleanup(func() {
+				common.QuotaPerUnit = originalQuotaPerUnit
+				affiliatePayoutNow = time.Now
+			})
+			affiliatePayoutNow = func() time.Time {
+				return time.Date(2026, time.September, 10, 12, 0, 0, 0, affiliatePayoutLocation())
+			}
+			user := &User{
+				Username: "payout-close-" + dialect,
+				Password: "password-value",
+				Status:   common.UserStatusEnabled,
+				Role:     common.RoleCommonUser,
+			}
+			require.NoError(t, db.Create(user).Error)
+			require.NoError(t, db.Create(&AffiliateAccount{
+				UserId:              user.Id,
+				AvailableCents:      40_000,
+				LifetimeEarnedCents: 40_000,
+			}).Error)
+			assertAffiliatePayoutCloseBehavior(t, user)
+		})
+	}
+}
+
+// assertAffiliatePayoutCloseBehavior checks that closing forfeits the amount
+// and that the user-facing listing keeps presenting it as approved.
+func assertAffiliatePayoutCloseBehavior(t *testing.T, user *User) {
+	create := func(requestID string) *AffiliatePayout {
+		payout, err := CreateAffiliatePayout(CreateAffiliatePayoutParams{
+			UserId:        user.Id,
+			RequestId:     requestID,
+			AmountCents:   10_000,
+			PaymentMethod: AffiliatePayoutMethodAlipay,
+			AccountName:   "Test User",
+			Account:       "payout@example.com",
+		})
+		require.NoError(t, err)
+		return payout
+	}
+
+	closedPending := create("close-pending")
+	require.NoError(t, CloseAffiliatePayout(closedPending.Id, 99, " stats only "))
+	closedApproved := create("close-approved")
+	require.NoError(t, ReviewAffiliatePayout(closedApproved.Id, 99, true, ""))
+	require.NoError(t, CloseAffiliatePayout(closedApproved.Id, 99, ""))
+	paid := create("close-paid")
+	require.NoError(t, ReviewAffiliatePayout(paid.Id, 99, true, ""))
+	require.NoError(t, MarkAffiliatePayoutPaid(paid.Id, 99))
+
+	assert.ErrorIs(t, CloseAffiliatePayout(paid.Id, 99, ""), ErrAffiliatePayoutStatusInvalid)
+	assert.ErrorIs(t, CloseAffiliatePayout(closedPending.Id, 99, ""), ErrAffiliatePayoutStatusInvalid)
+	assert.ErrorIs(t, MarkAffiliatePayoutPaid(closedApproved.Id, 99), ErrAffiliatePayoutStatusInvalid)
+	assert.ErrorIs(t, CancelAffiliatePayout(closedPending.Id, user.Id), ErrAffiliatePayoutStatusInvalid)
+
+	stored, err := GetAffiliatePayoutById(closedPending.Id)
+	require.NoError(t, err)
+	assert.Equal(t, AffiliatePayoutStatusClosed, stored.Status)
+	assert.Equal(t, "stats only", stored.RejectReason)
+	assert.Equal(t, 99, stored.OperatorId)
+
+	// The closed amounts stay frozen and are never restored to the balance.
+	account, err := GetAffiliateAccount(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(10_000), account.AvailableCents)
+	assert.Equal(t, int64(20_000), account.FrozenCents)
+
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	adminRows, _, err := ListAffiliatePayouts(AffiliatePayoutQueryOptions{Status: AffiliatePayoutStatusClosed}, page)
+	require.NoError(t, err)
+	assert.Len(t, adminRows, 2)
+
+	userRows, total, err := ListAffiliatePayouts(AffiliatePayoutQueryOptions{
+		UserId:                  user.Id,
+		Status:                  AffiliatePayoutStatusApproved,
+		PresentClosedAsApproved: true,
+	}, page)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), total)
+	for _, row := range userRows {
+		assert.Equal(t, AffiliatePayoutStatusApproved, row.Status)
+		assert.Empty(t, row.RejectReason)
+		assert.Zero(t, row.CancelledTime)
+	}
+	userClosedFilter, _, err := ListAffiliatePayouts(AffiliatePayoutQueryOptions{
+		UserId:                  user.Id,
+		Status:                  AffiliatePayoutStatusClosed,
+		PresentClosedAsApproved: true,
+	}, page)
+	require.NoError(t, err)
+	for _, row := range userClosedFilter {
+		assert.Equal(t, AffiliatePayoutStatusApproved, row.Status)
+	}
 }
