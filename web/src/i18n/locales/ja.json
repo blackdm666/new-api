@@ -6692,6 +6692,7 @@
     "Tiered pricing": "階層料金",
     "tiers": "階層",
     "Too many items in batch request, maximum is {{max}}": "一括リクエストの件数が多すぎます。最大 {{max}} 件です",
+    "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "未払いの USDT 注文が多すぎます（最大 {{max}} 件）。支払うか期限切れになるまで待ってから新しい注文を作成してください",
     "Time": "時間",
     "Time between scheduled channel checks": "定期チャネルチェックの実行間隔",
     "Time functions use the timezone written in the expression.": "時刻関数は式で指定されたタイムゾーンを使用します。",

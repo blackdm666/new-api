@@ -143,6 +143,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
 				selfRoute.POST("/amount", controller.RequestAmount)
 				selfRoute.POST("/antom/pay", middleware.CriticalRateLimit(), controller.RequestAntomPay)
+				selfRoute.POST("/usdt/order", middleware.CriticalRateLimit(), controller.RequestUSDTTopUp) // 88api USDT top-up API
+				selfRoute.GET("/usdt/order/:trade_no", controller.GetUSDTTopUp)                            // 88api USDT top-up API
 				selfRoute.POST("/antom/query", middleware.CriticalRateLimit(), controller.RequestAntomQuery)
 				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
 				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
