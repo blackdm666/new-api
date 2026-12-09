@@ -6692,6 +6692,7 @@
     "Tiered pricing": "Tarification par paliers",
     "tiers": "paliers",
     "Too many items in batch request, maximum is {{max}}": "Trop d'éléments dans la requête groupée, le maximum est {{max}}",
+    "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "Trop de commandes USDT impayées (au maximum {{max}}). Payez-les ou attendez leur expiration avant d’en créer une nouvelle",
     "Time": "Heure",
     "Time between scheduled channel checks": "Intervalle entre les contrôles périodiques des canaux",
     "Time functions use the timezone written in the expression.": "Les fonctions temporelles utilisent le fuseau horaire indiqué dans l’expression.",

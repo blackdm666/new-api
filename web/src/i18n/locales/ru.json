@@ -6692,6 +6692,7 @@
     "Tiered pricing": "Многоуровневая тарификация",
     "tiers": "уровни",
     "Too many items in batch request, maximum is {{max}}": "Слишком много элементов в пакетном запросе, максимум {{max}}",
+    "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "Слишком много неоплаченных заказов USDT (не более {{max}}). Оплатите их или дождитесь истечения срока, прежде чем создавать новый",
     "Time": "Время",
     "Time between scheduled channel checks": "Интервал между периодическими проверками каналов",
     "Time functions use the timezone written in the expression.": "Функции времени используют часовой пояс, указанный в выражении.",

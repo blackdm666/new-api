@@ -6694,6 +6694,7 @@
     "Tiered pricing": "階梯收費",
     "tiers": "檔",
     "Too many items in batch request, maximum is {{max}}": "批次請求數量過多，最多 {{max}} 筆",
+    "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "未付款的 USDT 訂單過多（最多 {{max}} 筆），請先付款或等待訂單過期後再建立新訂單",
     "Time": "時間",
     "Time between scheduled channel checks": "定時渠道檢查的執行間隔",
     "Time functions use the timezone written in the expression.": "時間函數使用運算式中指定的時區。",

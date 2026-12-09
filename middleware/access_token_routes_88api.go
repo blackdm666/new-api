@@ -27,6 +27,8 @@ var accessToken88APIRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/aff/payouts/:id/cancel":   accessTokenScopeRule("wallet:write"),
 	"POST /api/user/antom/pay":                accessTokenScopeRule("wallet:write"),
 	"POST /api/user/antom/query":              accessTokenScopeRule("wallet:write"),
+	"POST /api/user/usdt/order":               accessTokenScopeRule("wallet:write"),
+	"GET /api/user/usdt/order/:trade_no":      accessTokenScopeRule("wallet:read"),
 
 	// router/api-router.go: /api/user (admin)
 	"GET /api/user/inviter-options": accessTokenScopeRule("user:read"),

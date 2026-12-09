@@ -6694,6 +6694,7 @@
     "Tiered pricing": "Tiered pricing",
     "tiers": "tiers",
     "Too many items in batch request, maximum is {{max}}": "Too many items in batch request, maximum is {{max}}",
+    "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one",
     "Time": "Time",
     "Time between scheduled channel checks": "Time between scheduled channel checks",
     "Time functions use the timezone written in the expression.": "Time functions use the timezone written in the expression.",
