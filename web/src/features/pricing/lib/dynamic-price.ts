@@ -325,11 +325,12 @@ export function getDynamicPriceEntries(
       ]
     })
     if (tier.constant > 0) {
+      const fixedOnly = Object.keys(tier.unitPrices).length === 0
       usageEntries.push({
         key: 'constant',
         field: 'constant',
-        label: 'Additional charge',
-        shortLabel: 'Additional charge',
+        label: fixedOnly ? 'Price per request' : 'Additional charge',
+        shortLabel: fixedOnly ? 'Per-call' : 'Additional charge',
         labelKind: 'i18n',
         value: tier.constant,
         formatted: formatTaskUsageUnitPrice(tier.constant, options),
@@ -561,6 +562,12 @@ export function getDynamicPricingSummary(
     })
   }
   const rawExpression = model.billing_expr || ''
+  const taskUsageEntries = entries.filter(
+    (entry) => entry.unit !== 'request' && entry.unit !== 'image'
+  )
+  // A task priced only by a fixed amount per request leads with that amount.
+  const taskPrimaryEntries =
+    taskUsageEntries.length > 0 ? taskUsageEntries : entries
 
   return {
     tiers,
@@ -571,9 +578,7 @@ export function getDynamicPricingSummary(
     rawExpression,
     entries,
     primaryEntries: isTaskUsage
-      ? entries.filter(
-          (entry) => entry.unit !== 'request' && entry.unit !== 'image'
-        )
+      ? taskPrimaryEntries
       : entries.filter(
           (entry) =>
             entry.unit === 'request' ||
@@ -582,7 +587,9 @@ export function getDynamicPricingSummary(
         ),
     secondaryEntries: isTaskUsage
       ? entries.filter(
-          (entry) => entry.unit === 'request' || entry.unit === 'image'
+          (entry) =>
+            !taskPrimaryEntries.includes(entry) &&
+            (entry.unit === 'request' || entry.unit === 'image')
         )
       : entries.filter(
           (entry) =>
