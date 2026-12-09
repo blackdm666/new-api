@@ -474,7 +474,8 @@ function taskTier(
     if ((definition.unit === 'token') !== scaled) return null
     unitPrices[field] = nonnegativePriceLiteral(term.right) ?? 0
   }
-  if (Object.keys(unitPrices).length === 0) return null
+  // A fixed amount alone (for example `tier("per task", 2)`) is a per-request price.
+  if (Object.keys(unitPrices).length === 0 && !hasConstant) return null
   return { label: node.args[0].value, conditions, constant, unitPrices }
 }
 

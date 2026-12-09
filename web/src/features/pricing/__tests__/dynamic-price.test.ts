@@ -245,6 +245,54 @@ describe('task dynamic pricing', () => {
     assert.match(summary.primaryEntries[0]?.formatted ?? '', /0[.,]4/)
   })
 
+  test('shows a fixed per-task amount as the per-request price', () => {
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("per task", 2.0)',
+      billing_usage_schema: {
+        seconds: { type: 'number', unit: 'second' },
+        resolution: { enum: ['720p', '1080p'] },
+      },
+    })
+
+    const summary = getDynamicPricingSummary(model, summaryOptions)
+
+    assert.ok(summary)
+    assert.equal(summary.isSpecialExpression, false)
+    assert.equal(summary.tierCount, 1)
+    assert.deepEqual(
+      summary.primaryEntries.map((entry) => [
+        entry.label,
+        entry.value,
+        entry.unit,
+      ]),
+      [['Price per request', 2, 'request']]
+    )
+    assert.equal(summary.secondaryEntries.length, 0)
+  })
+
+  test('keeps a fixed amount beside unit prices as an additional charge', () => {
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", u("seconds") * 0.4 + 1)',
+      billing_usage_schema: {
+        seconds: { type: 'number', unit: 'second' },
+      },
+    })
+
+    const summary = getDynamicPricingSummary(model, summaryOptions)
+
+    assert.ok(summary)
+    assert.deepEqual(
+      summary.primaryEntries.map((entry) => entry.field),
+      ['seconds']
+    )
+    assert.deepEqual(
+      summary.secondaryEntries.map((entry) => [entry.label, entry.value]),
+      [['Additional charge', 1]]
+    )
+  })
+
   test('falls back for a non-canonical task expression', () => {
     const model = pricingModel({
       billing_mode: 'tiered_expr',
