@@ -125,6 +125,15 @@ func RequestUSDTTopUp(c *gin.Context) {
 		return
 	}
 	id := c.GetInt("id")
+	paid, err := model.HasPaidTopUp(id)
+	if err != nil {
+		paymentError(c, common.NewMessage("Failed to create order"))
+		return
+	}
+	if !paid {
+		paymentError(c, common.NewMessage("The USDT top-up API is available after your first successful top-up in the console"))
+		return
+	}
 	if rejectInvalidTopUpQuota(c, id, req.Amount) {
 		return
 	}

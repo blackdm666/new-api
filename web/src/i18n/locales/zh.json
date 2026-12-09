@@ -6694,6 +6694,7 @@
     "Tiered pricing": "阶梯计费",
     "tiers": "档",
     "Too many items in batch request, maximum is {{max}}": "批量请求数量过多，最多 {{max}} 条",
+    "The USDT top-up API is available after your first successful top-up in the console": "首次在控制台充值成功后才能使用 USDT 充值接口",
     "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "未付款的 USDT 订单过多（最多 {{max}} 笔），请先付款或等待订单过期后再创建新订单",
     "Time": "时间",
     "Time between scheduled channel checks": "定时渠道检查的执行间隔",
