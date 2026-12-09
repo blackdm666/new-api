@@ -6692,6 +6692,7 @@
     "Tiered pricing": "Định giá theo tầng",
     "tiers": "tầng",
     "Too many items in batch request, maximum is {{max}}": "Yêu cầu hàng loạt có quá nhiều mục, tối đa là {{max}}",
+    "The USDT top-up API is available after your first successful top-up in the console": "API nạp USDT chỉ dùng được sau lần nạp tiền thành công đầu tiên trong bảng điều khiển",
     "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "Có quá nhiều đơn USDT chưa thanh toán (tối đa {{max}}). Hãy thanh toán hoặc đợi chúng hết hạn trước khi tạo đơn mới",
     "Time": "Thời gian",
     "Time between scheduled channel checks": "Khoảng thời gian giữa các lần kiểm tra kênh định kỳ",

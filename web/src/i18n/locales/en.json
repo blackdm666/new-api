@@ -6694,6 +6694,7 @@
     "Tiered pricing": "Tiered pricing",
     "tiers": "tiers",
     "Too many items in batch request, maximum is {{max}}": "Too many items in batch request, maximum is {{max}}",
+    "The USDT top-up API is available after your first successful top-up in the console": "The USDT top-up API is available after your first successful top-up in the console",
     "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one": "Too many unpaid USDT orders (at most {{max}}). Pay them or wait for them to expire before creating a new one",
     "Time": "Time",
     "Time between scheduled channel checks": "Time between scheduled channel checks",

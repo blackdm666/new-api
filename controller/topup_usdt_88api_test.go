@@ -106,6 +106,8 @@ func configureUSDTTopUpTest(t *testing.T, gatewayURL string) {
 
 	require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "usdt-user", AffCode: "usdt7", Status: common.UserStatusEnabled, Group: "default"}).Error)
 	require.NoError(t, model.DB.Create(&model.User{Id: 8, Username: "other-user", AffCode: "usdt8", Status: common.UserStatusEnabled, Group: "default"}).Error)
+	// User 7 paid once before; user 8 never did.
+	require.NoError(t, (&model.TopUp{UserId: 7, Amount: 10, Money: 10, TradeNo: "PAID7", PaymentMethod: "alipayglobal", PaymentProvider: model.PaymentProviderEpay, CreateTime: 1, CompleteTime: 2, Status: common.TopUpStatusSuccess}).Insert())
 }
 
 func callUSDTTopUp(t *testing.T, userID int, method string, path string, body string, handler gin.HandlerFunc, params ...gin.Param) map[string]any {
@@ -204,7 +206,7 @@ func TestRequestUSDTTopUpRefusesCheckoutOutsideGatewayDomain(t *testing.T) {
 	assert.Equal(t, "Failed to start payment", result["data"])
 
 	var topUps []model.TopUp
-	require.NoError(t, model.DB.Where("user_id = ?", 7).Find(&topUps).Error)
+	require.NoError(t, model.DB.Where("user_id = ? AND payment_method = ?", 7, usdtTopUpPaymentMethod).Find(&topUps).Error)
 	require.Len(t, topUps, 1)
 	assert.Equal(t, common.TopUpStatusExpired, topUps[0].Status)
 }
@@ -236,4 +238,24 @@ func TestUSDTGatewayHostAllowed(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, usdtGatewayHostAllowed(base, target), raw)
 	}
+}
+
+func TestRequestUSDTTopUpRequiresAPaidTopUp(t *testing.T) {
+	gateway := newFakeUSDTGateway(t)
+	configureUSDTTopUpTest(t, gateway.server.URL)
+	const message = "The USDT top-up API is available after your first successful top-up in the console"
+
+	never := callUSDTTopUp(t, 8, http.MethodPost, "/api/user/usdt/order", `{"amount":100}`, RequestUSDTTopUp)
+	assert.Equal(t, message, never["message_key"])
+
+	// Unpaid orders and balance-funded purchases do not count as paying.
+	require.NoError(t, (&model.TopUp{UserId: 8, Amount: 100, Money: 100, TradeNo: "UNPAID8", PaymentMethod: usdtTopUpPaymentMethod, PaymentProvider: model.PaymentProviderEpay, CreateTime: 1, Status: common.TopUpStatusExpired}).Insert())
+	require.NoError(t, (&model.TopUp{UserId: 8, Amount: 100, Money: 100, TradeNo: "BALANCE8", PaymentMethod: "balance", PaymentProvider: model.PaymentProviderBalance, CreateTime: 1, Status: common.TopUpStatusSuccess}).Insert())
+	stillUnpaid := callUSDTTopUp(t, 8, http.MethodPost, "/api/user/usdt/order", `{"amount":100}`, RequestUSDTTopUp)
+	assert.Equal(t, message, stillUnpaid["message_key"])
+	assert.Equal(t, int32(0), gateway.mapiCalls.Load())
+
+	require.NoError(t, (&model.TopUp{UserId: 8, Amount: 10, Money: 10, TradeNo: "PAID8", PaymentMethod: "alipayglobal", PaymentProvider: model.PaymentProviderEpay, CreateTime: 1, Status: common.TopUpStatusSuccess}).Insert())
+	paid := callUSDTTopUp(t, 8, http.MethodPost, "/api/user/usdt/order", `{"amount":100}`, RequestUSDTTopUp)
+	assert.Equal(t, "success", paid["message"], paid)
 }
