@@ -22,6 +22,9 @@ import (
 func setupSubscriptionSettleTables(t *testing.T) {
 	t.Helper()
 	truncate(t)
+	// Earlier tests in this package can leave a user row behind; the users
+	// table has a unique aff_code, so start from an empty table.
+	require.NoError(t, model.DB.Exec("DELETE FROM users").Error)
 	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}))
 	t.Cleanup(func() {
 		model.DB.Exec("DELETE FROM subscription_pre_consume_records")
