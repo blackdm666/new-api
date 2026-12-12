@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,11 +26,24 @@ const usdtTestCheckoutPage = `<main data-trade-id="202612091796823376917830" dat
 <button class="amount-button" id="copyAmount" type="button" data-copy="15.38" aria-label="copy">15.38</button>
 <button class="address-button" type="button" data-copy="TQuJpTAEmKCmcj6kJBtrnMpsM5PqKMgY25">TQuJ…</button></main>`
 
+// BEpusdt serves the trade id only; its page scripts must not be followed as
+// gateway jumps.
+const (
+	usdtTestTradeID         = "8f6d0c1e-5a54-4f0b-9d5e-2b1c7a3e9f10"
+	usdtTestBEpusdtCheckout = `<div id="app" data-trade-id="` + usdtTestTradeID + `"></div>
+<script>function back() { window.location.href = '/pay/submit/GW1/'; }</script>`
+	// trade_type, token, actual_amount (raw JSON), status, expired_at (raw JSON)
+	usdtTestCheckoutInfo = `{"status_code":200,"message":"success","data":{"network":"tron","trade_id":"` + usdtTestTradeID + `","order_id":"GW1","trade_type":%q,"status":%d,"money":"99","actual_amount":%s,"token":%q,"fiat":"CNY","expired_at":%s,"created_at":1796823377,"redirect_url":"https://zf.example/pay/return/GW1/","reselect":false},"request_id":""}`
+)
+
 type fakeUSDTGateway struct {
-	server      *httptest.Server
-	checkoutURL string
-	mapiForm    url.Values
-	mapiCalls   atomic.Int32
+	server       *httptest.Server
+	checkoutURL  string
+	mapiForm     url.Values
+	mapiCalls    atomic.Int32
+	infoResponse string
+	infoRequest  string
+	infoCalls    atomic.Int32
 }
 
 func newFakeUSDTGateway(t *testing.T) *fakeUSDTGateway {
@@ -46,6 +61,16 @@ func newFakeUSDTGateway(t *testing.T) *fakeUSDTGateway {
 	})
 	mux.HandleFunc("/pay/checkout-counter/T1", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(usdtTestCheckoutPage))
+	})
+	mux.HandleFunc("/pay/checkout/"+usdtTestTradeID, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(usdtTestBEpusdtCheckout))
+	})
+	mux.HandleFunc("POST /api/v1/pay/info", func(w http.ResponseWriter, r *http.Request) {
+		gateway.infoCalls.Add(1)
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		gateway.infoRequest = string(body)
+		_, _ = w.Write([]byte(gateway.infoResponse))
 	})
 	gateway.server = httptest.NewServer(mux)
 	gateway.checkoutURL = "/pay/checkout-counter/T1"
@@ -138,6 +163,7 @@ func TestRequestUSDTTopUpReturnsCheckoutAndTracksOrder(t *testing.T) {
 	assert.Equal(t, "TRC20", data["network"])
 	assert.Equal(t, float64(1796826977), data["expires_at"])
 	assert.Equal(t, "pending", data["status"])
+	assert.Equal(t, int32(0), gateway.infoCalls.Load())
 	tradeNo := data["trade_no"].(string)
 
 	// The gateway order is signed and carries the caller's IP and our notify URL.
@@ -209,6 +235,71 @@ func TestRequestUSDTTopUpRefusesCheckoutOutsideGatewayDomain(t *testing.T) {
 	require.NoError(t, model.DB.Where("user_id = ? AND payment_method = ?", 7, usdtTopUpPaymentMethod).Find(&topUps).Error)
 	require.Len(t, topUps, 1)
 	assert.Equal(t, common.TopUpStatusExpired, topUps[0].Status)
+}
+
+func TestRequestUSDTTopUpReadsBEpusdtOrderInfo(t *testing.T) {
+	gateway := newFakeUSDTGateway(t)
+	gateway.checkoutURL = "/pay/checkout/" + usdtTestTradeID
+	expiresAt := time.Now().Unix() + 3600
+	gateway.infoResponse = fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `"15.23"`, "TQuJpTAEmKCmcj6kJBtrnMpsM5PqKMgY25", fmt.Sprint(expiresAt))
+	configureUSDTTopUpTest(t, gateway.server.URL)
+
+	result := callUSDTTopUp(t, 7, http.MethodPost, "/api/user/usdt/order", `{"amount":500}`, RequestUSDTTopUp)
+	require.Equal(t, "success", result["message"], result)
+	data := result["data"].(map[string]any)
+	assert.Equal(t, "TQuJpTAEmKCmcj6kJBtrnMpsM5PqKMgY25", data["address"])
+	assert.Equal(t, "15.23", data["pay_amount"])
+	assert.Equal(t, "TRC20", data["network"])
+	assert.Equal(t, "USDT", data["currency"])
+	assert.Equal(t, float64(expiresAt), data["expires_at"])
+	assert.Equal(t, "pending", data["status"])
+	assert.JSONEq(t, `{"trade_id":"`+usdtTestTradeID+`"}`, gateway.infoRequest)
+	assert.Equal(t, int32(1), gateway.infoCalls.Load())
+
+	// An order on another network is never handed out as a TRC20 address.
+	gateway.infoResponse = fmt.Sprintf(usdtTestCheckoutInfo, "usdt.polygon", 1, `"15.23"`, "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", fmt.Sprint(expiresAt))
+	rejected := callUSDTTopUp(t, 7, http.MethodPost, "/api/user/usdt/order", `{"amount":100}`, RequestUSDTTopUp)
+	assert.Equal(t, "Failed to start payment", rejected["data"])
+	var topUps []model.TopUp
+	require.NoError(t, model.DB.Where("user_id = ? AND payment_method = ?", 7, usdtTopUpPaymentMethod).Order("id").Find(&topUps).Error)
+	require.Len(t, topUps, 2)
+	assert.Equal(t, common.TopUpStatusPending, topUps[0].Status)
+	assert.Equal(t, common.TopUpStatusExpired, topUps[1].Status)
+}
+
+func TestParseUSDTCheckoutInfo(t *testing.T) {
+	const address = "TQuJpTAEmKCmcj6kJBtrnMpsM5PqKMgY25"
+	now := time.Unix(1796823377, 0)
+	cases := []struct {
+		name string
+		body string
+		want *USDTCheckout
+	}{
+		{"waiting trc20 order", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `"15.23"`, address, "1796826977"),
+			&USDTCheckout{Address: address, PayAmount: "15.23", ExpiresAt: 1796826977}},
+		{"numeric amount, quoted millisecond expiry", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `15.5`, address, `"1796826977000"`),
+			&USDTCheckout{Address: address, PayAmount: "15.5", ExpiresAt: 1796826977}},
+		{"order not found", `{"status_code":400,"message":"order not found"}`, nil},
+		{"not json", `order not found`, nil},
+		{"another network", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.polygon", 1, `"15.23"`, "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "1796826977"), nil},
+		{"address is not a tron address", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `"15.23"`, "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "1796826977"), nil},
+		{"already paid", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 2, `"15.23"`, address, "1796826977"), nil},
+		{"zero amount", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `"0"`, address, "1796826977"), nil},
+		{"already expired", fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `"15.23"`, address, "1796823377"), nil},
+		{"another trade", strings.Replace(fmt.Sprintf(usdtTestCheckoutInfo, "usdt.trc20", 1, `"15.23"`, address, "1796826977"), usdtTestTradeID, "other-trade", 1), nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			checkout, err := ParseUSDTCheckoutInfo([]byte(tc.body), usdtTestTradeID, now)
+			if tc.want == nil {
+				assert.Error(t, err)
+				assert.Nil(t, checkout)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, checkout)
+		})
+	}
 }
 
 func TestParseUSDTCheckout(t *testing.T) {
