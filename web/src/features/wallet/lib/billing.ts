@@ -76,6 +76,8 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   alipayglobal: 'Alipay',
   '88fkstripe': 'Stripe',
   'usdt.trc20': 'USDT (TRC20)',
+  'usdt.polygon': 'USDT (Polygon)',
+  'usdt.erc20': 'USDT (ERC20)',
 }
 
 /**
