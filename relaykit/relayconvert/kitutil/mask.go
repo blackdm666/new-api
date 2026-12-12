@@ -101,14 +101,9 @@ func MaskSensitiveInfo(str string, upstreamURLs ...string) string {
 	str = maskApiKeyPattern.ReplaceAllString(str, "${1}api_key:***${3}")
 
 	str = maskURLPattern.ReplaceAllStringFunc(str, func(match string) string {
-		urlStr := match
-		for urlStr != "" {
-			last := urlStr[len(urlStr)-1]
-			if strings.IndexByte(".,;:!?'", last) < 0 && (last != ')' || strings.Count(urlStr, "(") >= strings.Count(urlStr, ")")) {
-				break
-			}
-			urlStr = urlStr[:len(urlStr)-1]
-		}
+		// Trailing punctuation belongs to the surrounding text and is kept
+		// outside the masked URL.
+		urlStr := strings.TrimRight(match, ".,;:!?')")
 		suffix := match[len(urlStr):]
 		u, err := url.Parse(urlStr)
 		if err != nil {

@@ -197,6 +197,45 @@ func VerifyCodeWithKey(key string, code string, purpose string) bool {
 	return ok && verifyValue(value, expectedHash, now)
 }
 
+// ConsumeCodeWithKey verifies a single-use code and removes it, so the same
+// code cannot be replayed. Of concurrent requests carrying the same valid code
+// only one succeeds.
+func ConsumeCodeWithKey(key string, code string, purpose string) bool {
+	expectedHash := verificationCodeHash(key, code, purpose)
+	now := time.Now()
+	redisKey := verificationRedisKey("code", key, purpose)
+	mapKey := normalizedVerificationKey(key, purpose)
+	if RedisEnabled && RDB != nil {
+		raw, err := RDB.Get(context.Background(), redisKey).Result()
+		if err == nil {
+			value, ok := decodeVerificationValue(raw)
+			if !ok || !verifyValue(value, expectedHash, now) {
+				return false
+			}
+			// DEL reports how many keys it removed, so only one of several
+			// concurrent requests claims the code.
+			removed, err := RDB.Del(context.Background(), redisKey).Result()
+			if err != nil {
+				SysError("failed to consume verification code in Redis: " + err.Error())
+				return false
+			}
+			verificationMutex.Lock()
+			delete(verificationMap, mapKey)
+			verificationMutex.Unlock()
+			return removed == 1
+		}
+	}
+
+	verificationMutex.Lock()
+	defer verificationMutex.Unlock()
+	value, ok := verificationMap[mapKey]
+	if !ok || !verifyValue(value, expectedHash, now) {
+		return false
+	}
+	delete(verificationMap, mapKey)
+	return true
+}
+
 func DeleteKey(key string, purpose string) {
 	redisKey := verificationRedisKey("code", key, purpose)
 	if RedisEnabled && RDB != nil {

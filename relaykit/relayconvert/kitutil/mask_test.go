@@ -60,6 +60,18 @@ func TestMaskSensitiveInfoMasksEveryAddress(t *testing.T) {
 			want:         `failed to download https://***.example/***?token=*** (status 403)`,
 		},
 		{
+			name:         "trailing parenthesis stays outside the masked URL",
+			upstreamURLs: nil,
+			input:        `(see https://cdn.example/a?sig)`,
+			want:         `(see https://***.example/***?sig=***)`,
+		},
+		{
+			name:         "trailing parentheses on an upstream URL",
+			upstreamURLs: []string{"https://wiki.upstream.example.com"},
+			input:        `(see https://wiki.upstream.example.com/Go_(lang)?k=v)).`,
+			want:         `(see https://***.com/***?k=***)).`,
+		},
+		{
 			name:         "quoted URL keeps its delimiters and trailing punctuation",
 			upstreamURLs: []string{"https://api.upstream.example.com"},
 			input:        `Post "https://api.upstream.example.com/v1/chat/completions": EOF; retry https://api.upstream.example.com/v1/models.`,
