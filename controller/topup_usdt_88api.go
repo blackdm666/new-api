@@ -9,8 +9,14 @@ package controller
 // the checkout page, and returns the receiving address and the exact USDT
 // amount. Payment confirmation still arrives through the existing epay notify
 // (EpayNotify -> model.RechargeEpay); nothing about crediting changes.
+//
+// Two checkout pages are understood. The legacy epusdt page is rendered on the
+// server and carries the address and amount in its HTML. BEpusdt (v1.24+)
+// serves /pay/checkout/<trade_id> with the trade id only and loads the order
+// through POST /api/v1/pay/info, so that endpoint is called instead.
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -57,6 +63,9 @@ var (
 	usdtCheckoutAmountSecond = regexp.MustCompile(`data-copy="([0-9]+(?:\.[0-9]+)?)"[^>]*?id="copyAmount"`)
 	usdtCheckoutAddress      = regexp.MustCompile(`data-copy="(T[1-9A-HJ-NP-Za-km-z]{33})"`)
 	usdtCheckoutExpiration   = regexp.MustCompile(`data-expiration="([0-9]{10,16})"`)
+	usdtCheckoutInfoPath     = regexp.MustCompile(`^/pay/checkout/([A-Za-z0-9_-]{1,128})/?$`)
+	usdtCheckoutInfoAmount   = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
+	usdtTronAddress          = regexp.MustCompile(`^T[1-9A-HJ-NP-Za-km-z]{33}$`)
 )
 
 type USDTTopUpRequest struct {
@@ -79,7 +88,7 @@ type USDTTopUpOrder struct {
 	CompleteTime int64  `json:"complete_time,omitempty"`
 }
 
-// USDTCheckout is the payment information shown on the BEpusdt checkout page.
+// USDTCheckout is the payment information shown on the checkout page.
 type USDTCheckout struct {
 	Address   string
 	PayAmount string
@@ -306,9 +315,10 @@ func createUSDTGatewayOrder(ctx context.Context, client *epay.Client, tradeNo st
 	return payURL, nil
 }
 
-// fetchUSDTCheckout follows the gateway jump pages to the BEpusdt checkout page
-// and reads the payment information from it. Every hop must stay on the
-// gateway's domain (for example zf.88fk.net -> pay.88fk.net).
+// fetchUSDTCheckout follows the gateway jump pages to the checkout page and
+// reads the payment information from it, or from the order info endpoint when
+// the page is a BEpusdt one. Every hop must stay on the gateway's domain (for
+// example zf.88fk.net -> pay.88fk.net).
 func fetchUSDTCheckout(ctx context.Context, payURL string) (*USDTCheckout, error) {
 	base, err := url.Parse(operation_setting.PayAddress)
 	if err != nil || base.Host == "" {
@@ -349,6 +359,31 @@ func fetchUSDTCheckout(ctx context.Context, payURL string) (*USDTCheckout, error
 		if checkout, err := ParseUSDTCheckout(page); err == nil {
 			return checkout, nil
 		}
+		if trade := usdtCheckoutInfoPath.FindStringSubmatch(target.Path); trade != nil {
+			// BEpusdt checkout: the page only carries the trade id, and any
+			// script redirect in it is not a hop to follow.
+			payload, err := common.Marshal(map[string]string{"trade_id": trade[1]})
+			if err != nil {
+				return nil, err
+			}
+			infoURL := target.ResolveReference(&url.URL{Path: "/api/v1/pay/info"})
+			infoReq, err := http.NewRequestWithContext(ctx, http.MethodPost, infoURL.String(), bytes.NewReader(payload))
+			if err != nil {
+				return nil, err
+			}
+			infoReq.Header.Set("Content-Type", "application/json")
+			infoReq.Header.Set("User-Agent", usdtTopUpCheckoutUserAgent)
+			infoResp, err := usdtTopUpHTTPClient.Do(infoReq)
+			if err != nil {
+				return nil, err
+			}
+			infoBody, readErr := io.ReadAll(io.LimitReader(infoResp.Body, usdtTopUpMaxResponseBytes))
+			infoResp.Body.Close()
+			if readErr != nil {
+				return nil, readErr
+			}
+			return ParseUSDTCheckoutInfo(infoBody, trade[1], time.Now())
+		}
 		match := usdtJumpPattern.FindStringSubmatch(page)
 		if match == nil {
 			return nil, fmt.Errorf("no checkout information at %s (status %d)", target.Path, resp.StatusCode)
@@ -383,7 +418,7 @@ func usdtGatewayHostAllowed(base *url.URL, target *url.URL) bool {
 }
 
 // ParseUSDTCheckout reads the receiving address, exact USDT amount and expiry
-// from a BEpusdt checkout page.
+// from a server-rendered (legacy epusdt) checkout page.
 func ParseUSDTCheckout(page string) (*USDTCheckout, error) {
 	amountMatch := usdtCheckoutAmountFirst.FindStringSubmatch(page)
 	if amountMatch == nil {
@@ -402,9 +437,68 @@ func ParseUSDTCheckout(page string) (*USDTCheckout, error) {
 	if err != nil {
 		return nil, err
 	}
-	// BEpusdt renders milliseconds; accept seconds as well.
+	// The page renders milliseconds; accept seconds as well.
 	if expiration > 1e12 {
 		expiration /= 1000
 	}
 	return &USDTCheckout{Address: addressMatch[1], PayAmount: amountMatch[1], ExpiresAt: expiration}, nil
+}
+
+// ParseUSDTCheckoutInfo reads the same payment information from a BEpusdt
+// order info response (POST /api/v1/pay/info). Only an order that is still
+// waiting for a USDT-TRC20 payment is accepted: the top-up API promises a TRC20
+// address, so an order on another network must never be returned as one.
+func ParseUSDTCheckoutInfo(body []byte, tradeID string, now time.Time) (*USDTCheckout, error) {
+	var info struct {
+		StatusCode int    `json:"status_code"`
+		Message    string `json:"message"`
+		Data       struct {
+			TradeID   string `json:"trade_id"`
+			TradeType string `json:"trade_type"`
+			Address   string `json:"token"`
+			// BEpusdt sends the numbers below as JSON numbers or as strings
+			// depending on the field and version; both are read as text.
+			Status       common.RawMessage `json:"status"`
+			ActualAmount common.RawMessage `json:"actual_amount"`
+			ExpiredAt    common.RawMessage `json:"expired_at"`
+		} `json:"data"`
+	}
+	if err := common.Unmarshal(body, &info); err != nil {
+		return nil, fmt.Errorf("unreadable checkout info: %w", err)
+	}
+	if info.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("checkout info rejected status_code=%d message=%q", info.StatusCode, info.Message)
+	}
+	data := info.Data
+	if data.TradeID != tradeID {
+		return nil, fmt.Errorf("checkout info is for another trade %q", data.TradeID)
+	}
+	// 1 is BEpusdt's "waiting for payment".
+	if status := strings.Trim(string(data.Status), `"`); status != "1" {
+		return nil, fmt.Errorf("checkout order is not waiting for payment (status %s)", status)
+	}
+	if data.TradeType != usdtTopUpPaymentMethod {
+		return nil, fmt.Errorf("checkout order trade type is %q, want %q", data.TradeType, usdtTopUpPaymentMethod)
+	}
+	if !usdtTronAddress.MatchString(data.Address) {
+		return nil, fmt.Errorf("invalid checkout address %q", data.Address)
+	}
+	amountText := strings.Trim(string(data.ActualAmount), `"`)
+	payAmount, err := decimal.NewFromString(amountText)
+	if err != nil || !usdtCheckoutInfoAmount.MatchString(amountText) || !payAmount.IsPositive() {
+		return nil, fmt.Errorf("invalid checkout amount %q", amountText)
+	}
+	expiration, err := strconv.ParseInt(strings.Trim(string(data.ExpiredAt), `"`), 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid checkout expiration %s", data.ExpiredAt)
+	}
+	if expiration > 1e12 {
+		expiration /= 1000
+	}
+	// The gateway channel gives an order one hour; a day leaves room for a
+	// longer timeout while still rejecting a value in another unit.
+	if expiration <= now.Unix() || expiration > now.Add(24*time.Hour).Unix() {
+		return nil, fmt.Errorf("checkout expiration %d is not within the next day", expiration)
+	}
+	return &USDTCheckout{Address: data.Address, PayAmount: amountText, ExpiresAt: expiration}, nil
 }
