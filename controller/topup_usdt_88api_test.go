@@ -223,6 +223,32 @@ func TestRequestUSDTTopUpRejectsBeforeCallingGateway(t *testing.T) {
 	assert.Equal(t, "success", allowed["message"], allowed)
 }
 
+func TestRequestEpayEnforcesPayMethodMinTopUp(t *testing.T) {
+	gateway := newFakeUSDTGateway(t)
+	configureUSDTTopUpTest(t, gateway.server.URL)
+	operation_setting.PayMethods = []map[string]string{
+		{"name": "Alipay", "type": "alipayglobal"},
+		{"name": "Crypto", "type": "crypto", "min_topup": "100"},
+	}
+
+	// The site-wide minimum (10) allows 50, the method's own minimum does not;
+	// the rejected request leaves no order behind.
+	belowMin := callUSDTTopUp(t, 7, http.MethodPost, "/api/user/pay", `{"amount":50,"payment_method":"crypto"}`, RequestEpay)
+	assert.Equal(t, "error", belowMin["message"])
+	assert.Equal(t, "Top-up amount cannot be less than {{min}}", belowMin["message_key"])
+	assert.Equal(t, "Top-up amount cannot be less than 100", belowMin["data"])
+	var orders int64
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("payment_method = ?", "crypto").Count(&orders).Error)
+	assert.Equal(t, int64(0), orders)
+
+	atMin := callUSDTTopUp(t, 7, http.MethodPost, "/api/user/pay", `{"amount":100,"payment_method":"crypto"}`, RequestEpay)
+	assert.Equal(t, "success", atMin["message"], atMin)
+
+	// A method without min_topup keeps the site-wide minimum.
+	noMethodMin := callUSDTTopUp(t, 7, http.MethodPost, "/api/user/pay", `{"amount":50,"payment_method":"alipayglobal"}`, RequestEpay)
+	assert.Equal(t, "success", noMethodMin["message"], noMethodMin)
+}
+
 func TestRequestUSDTTopUpRefusesCheckoutOutsideGatewayDomain(t *testing.T) {
 	gateway := newFakeUSDTGateway(t)
 	gateway.checkoutURL = "https://attacker.example/pay/checkout-counter/T1"

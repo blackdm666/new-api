@@ -336,6 +336,12 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Payment method does not exist"))
 		return
 	}
+	// The recharge page already hides a method below its own minimum; a direct
+	// API call must meet the same limit.
+	if minAmount := payMethodMinTopUp(req.PaymentMethod); req.Amount < minAmount {
+		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": minAmount}))
+		return
+	}
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, _ := url.Parse(requestReturnPath(c, "/usage-logs"))
