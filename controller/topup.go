@@ -31,7 +31,8 @@ func GetTopUpInfo(c *gin.Context) {
 	// 获取支付方式
 	payMethods := make([]map[string]string, 0, len(operation_setting.PayMethods)+1)
 	if complianceConfirmed && enableEpay {
-		payMethods = append(payMethods, operation_setting.PayMethods...)
+		// 88API: entries marked hidden stay valid for API-only flows but are not offered here.
+		payMethods = append(payMethods, operation_setting.VisiblePayMethods()...)
 	}
 	if enableAntom {
 		hasAntom := false

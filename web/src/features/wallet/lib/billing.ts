@@ -78,6 +78,7 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   'usdt.trc20': 'USDT (TRC20)',
   'usdt.polygon': 'USDT (Polygon)',
   'usdt.erc20': 'USDT (ERC20)',
+  crypto: 'USDT',
 }
 
 /**
