@@ -95,10 +95,12 @@ type USDTCheckout struct {
 	ExpiresAt int64
 }
 
-func usdtTopUpMinAmount() int64 {
+// payMethodMinTopUp is the smallest top-up amount a payment method accepts:
+// the site-wide minimum, raised by the method's own min_topup when it sets one.
+func payMethodMinTopUp(method string) int64 {
 	minAmount := getMinTopup()
 	for _, payMethod := range operation_setting.PayMethods {
-		if payMethod["type"] != usdtTopUpPaymentMethod {
+		if payMethod["type"] != method {
 			continue
 		}
 		if methodMin, err := strconv.ParseInt(strings.TrimSpace(payMethod["min_topup"]), 10, 64); err == nil {
@@ -119,7 +121,7 @@ func RequestUSDTTopUp(c *gin.Context) {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
-	minAmount := usdtTopUpMinAmount()
+	minAmount := payMethodMinTopUp(usdtTopUpPaymentMethod)
 	if req.Amount < minAmount {
 		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": minAmount}))
 		return
