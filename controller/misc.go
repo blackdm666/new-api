@@ -225,7 +225,33 @@ func GetHomePageContent(c *gin.Context) {
 	serveRevalidatedJSON(c, homePageContent)
 }
 
+// registrationEmailDisabledMessage reports why a registration verification
+// code must not be sent, or "" while sign-up by email code is open.
+func registrationEmailDisabledMessage() string {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	switch {
+	case !common.RegisterEnabled:
+		return "New user registration has been disabled by administrator"
+	case !common.PasswordRegisterEnabled:
+		return "Password registration has been disabled by administrator, please use third-party account verification"
+	case !common.EmailVerificationEnabled:
+		return "Email verification for registration is disabled"
+	}
+	return ""
+}
+
+func passwordLoginEnabled() bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return common.PasswordLoginEnabled
+}
+
 func SendEmailVerification(c *gin.Context) {
+	if message := registrationEmailDisabledMessage(); message != "" {
+		common.ApiErrorT(c, message)
+		return
+	}
 	email := c.Query("email")
 	if c.Request.Method == http.MethodPost {
 		var request struct {
@@ -243,10 +269,11 @@ func SendEmailVerification(c *gin.Context) {
 		return
 	}
 
-	if model.IsEmailAlreadyTaken(email) {
-		common.ApiErrorT(c, "Email address is already in use")
-		return
-	}
+	// An address that already has an account gets the same answers as a new
+	// one, and no mail: the caller must not learn from this endpoint whether an
+	// email is registered. The resend cooldown is taken either way, so repeated
+	// requests look alike as well.
+	emailTaken := model.IsEmailAlreadyTaken(email)
 	reserved, err := common.ReserveVerificationSend(email, common.EmailVerificationPurpose, common.VerificationResendCooldownSeconds*time.Second)
 	if err != nil {
 		common.ApiError(c, err)
@@ -256,6 +283,14 @@ func SendEmailVerification(c *gin.Context) {
 		c.JSON(http.StatusTooManyRequests, gin.H{
 			"success": false,
 			"message": "验证码发送过于频繁，请稍后重试",
+		})
+		return
+	}
+	if emailTaken {
+		logger.LogInfo(c.Request.Context(), common.LogText("skip registration verification email for a registered address: email=%s, ip=%s", common.MaskEmail(email), c.ClientIP()))
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "",
 		})
 		return
 	}
@@ -276,6 +311,10 @@ func SendEmailVerification(c *gin.Context) {
 }
 
 func SendPasswordResetEmail(c *gin.Context) {
+	if !passwordLoginEnabled() {
+		common.ApiErrorT(c, "Password login has been disabled by administrator")
+		return
+	}
 	email := c.Query("email")
 	if c.Request.Method == http.MethodPost {
 		var request struct {
@@ -330,6 +369,10 @@ type PasswordResetRequest struct {
 }
 
 func ResetPassword(c *gin.Context) {
+	if !passwordLoginEnabled() {
+		common.ApiErrorT(c, "Password login has been disabled by administrator")
+		return
+	}
 	var req PasswordResetRequest
 	err := common.DecodeJson(c.Request.Body, &req)
 	if err != nil {
