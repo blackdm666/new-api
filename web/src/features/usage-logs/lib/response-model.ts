@@ -23,6 +23,25 @@ export type ResponseModelObservation = NonNullable<
 >
 
 /**
+ * Read the response-model observation from a parsed log `other` payload.
+ *
+ * 88API: the backend stores it under admin_info so that only admins receive
+ * it; rows written before that change carry it at the top level. Non-admin
+ * viewers get neither, because the server strips both from their logs.
+ */
+export function getResponseModelObservation(
+  other: LogOtherData | null | undefined
+): ResponseModelObservation | undefined {
+  for (const candidate of [
+    other?.admin_info?.response_model,
+    other?.response_model,
+  ]) {
+    if (candidate && typeof candidate === 'object') return candidate
+  }
+  return undefined
+}
+
+/**
  * Decide whether an upstream response model deserves a mismatch warning.
  *
  * Mirrors relay/common/response_model.go: ignoring case, the returned name is

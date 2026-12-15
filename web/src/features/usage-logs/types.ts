@@ -118,9 +118,21 @@ export interface ToolSurchargeItem {
   price: number
 }
 
+// Names involved in one relayed request: what the client asked for, what the
+// channel mapping sent upstream, and what the upstream reported back.
+export interface ResponseModelObservationData {
+  requested_model: string
+  upstream_model: string
+  returned_model: string
+}
+
 export interface LogOtherData {
   admin_info?: {
     request_policy?: PolicyEvent[]
+    // 88API: the response-model observation is written here (admin-only) so
+    // user logs never expose the provider's real model name. Read it through
+    // getResponseModelObservation, which also covers legacy top-level rows.
+    response_model?: ResponseModelObservationData
     is_multi_key?: boolean
     multi_key_index?: number
     use_channel?: number[]
@@ -213,11 +225,9 @@ export interface LogOtherData {
   upstream_model_name?: string
   // Diagnostic only. Whether the names disagree is derived in the UI via
   // isResponseModelMismatch so old rows follow the current comparison rule.
-  response_model?: {
-    requested_model: string
-    upstream_model: string
-    returned_model: string
-  }
+  // 88API: only rows written before the field moved under admin_info carry it
+  // here; read it through getResponseModelObservation.
+  response_model?: ResponseModelObservationData
   audio_ratio?: number
   audio_completion_ratio?: number
   frt?: number
