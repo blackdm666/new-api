@@ -18,7 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
+import { formatModelName } from '../format'
 import {
+  getResponseModelObservation,
   isResponseModelMismatch,
   type ResponseModelObservation,
 } from '../response-model'
@@ -86,5 +88,69 @@ describe('isResponseModelMismatch', () => {
   test('returns false without an observation or a returned model', () => {
     expect(isResponseModelMismatch(undefined)).toBe(false)
     expect(isResponseModelMismatch(observation(''))).toBe(false)
+  })
+})
+
+describe('getResponseModelObservation', () => {
+  const stored = observation('mapped-2026-09-01')
+
+  test('reads the admin-only location the backend writes to', () => {
+    expect(
+      getResponseModelObservation({ admin_info: { response_model: stored } })
+    ).toEqual(stored)
+  })
+
+  test('still reads legacy rows that carry it at the top level', () => {
+    expect(getResponseModelObservation({ response_model: stored })).toEqual(
+      stored
+    )
+  })
+
+  test('prefers the admin-only location when both are present', () => {
+    const legacy = observation('other')
+    expect(
+      getResponseModelObservation({
+        admin_info: { response_model: stored },
+        response_model: legacy,
+      })
+    ).toEqual(stored)
+  })
+
+  test.each([
+    ['null payload', null],
+    ['undefined payload', undefined],
+    ['payload without the observation', { admin_info: {} }],
+    ['user projection with admin_info stripped', { is_model_mapped: true }],
+  ])('returns undefined for %s', (_name, other) => {
+    expect(getResponseModelObservation(other)).toBeUndefined()
+  })
+})
+
+describe('formatModelName', () => {
+  // The usage-log table and the mobile card take the observation from here, so
+  // a log as the admin API returns it must surface the response model.
+  test('exposes the observation stored under admin_info', () => {
+    const stored = observation('gpt-6.1-sol', {
+      requested_model: 'gpt-6-sol',
+      upstream_model: 'gpt-6-sol',
+    })
+    const info = formatModelName({
+      model_name: 'gpt-6-sol',
+      other: JSON.stringify({
+        admin_info: { response_model: stored, use_channel: [9] },
+      }),
+    } as Parameters<typeof formatModelName>[0])
+
+    expect(info.responseModel).toEqual(stored)
+    expect(isResponseModelMismatch(info.responseModel)).toBe(true)
+  })
+
+  test('has no observation in a user projection of the same log', () => {
+    const info = formatModelName({
+      model_name: 'gpt-6-sol',
+      other: JSON.stringify({ frt: 1200 }),
+    } as Parameters<typeof formatModelName>[0])
+
+    expect(info.responseModel).toBeUndefined()
   })
 })
