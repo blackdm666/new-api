@@ -20,6 +20,7 @@ import assert from 'node:assert/strict'
 
 import { describe, test } from 'vitest'
 
+import { taskActionMapper } from '../lib/mappers'
 import { resolveTaskDetailAccess } from '../lib/task-details'
 import type { TaskLog } from '../types'
 
@@ -75,5 +76,24 @@ describe('task detail access', () => {
       upstreamTaskId: 'upstream-private',
       nodeName: 'node-a',
     })
+  })
+})
+
+describe('task action labels', () => {
+  test('names the actions audio task plugins submit', () => {
+    assert.deepEqual(
+      [
+        'audio_generation',
+        'video_to_audio',
+        'audio_separation',
+        'video_dubbing',
+      ].map((action) => taskActionMapper.getLabel(action)),
+      [
+        'Audio Generation',
+        'Video to Audio',
+        'Audio Separation',
+        'Video Dubbing',
+      ]
+    )
   })
 })
