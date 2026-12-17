@@ -189,7 +189,9 @@ func CoverPlusActionToNormalAction(midjRequest *dto.MidjourneyRequest) *dto.Midj
 	if customId == "" {
 		return MidjourneyErrorWrapper(constant.MjRequestError, "custom_id_is_required")
 	}
-	splits := strings.Split(customId, "::")
+	// Segments the client left out read as empty and are rejected below.
+	var splits [4]string
+	copy(splits[:], strings.Split(customId, "::"))
 	var action string
 	if splits[1] == "JOB" {
 		action = splits[2]
@@ -198,7 +200,7 @@ func CoverPlusActionToNormalAction(midjRequest *dto.MidjourneyRequest) *dto.Midj
 	}
 
 	if action == "" {
-		return MidjourneyErrorWrapper(constant.MjRequestError, "unknown_action")
+		return MidjourneyErrorWrapper(constant.MjRequestError, "custom_id_parse_failed")
 	}
 	if strings.Contains(action, "upsample") {
 		index, err := strconv.Atoi(splits[3])
