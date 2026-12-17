@@ -1387,6 +1387,42 @@ export const native = {error: function(ctx, error) {
 	assert.NotContains(t, recorder.Body.String(), "password")
 }
 
+// A submit-errors@1 plugin writes the reason of a rejected submission for the
+// customer, so a native route answers with it even when the upstream status is
+// a 5xx, whether or not the plugin exports native.error.
+func TestRespondTaskPluginErrorKeepsPluginWordingOnServerError(t *testing.T) {
+	const reason = "第 2 项素材的链接无法下载，请确认链接有效，本次不扣费。"
+	for _, testCase := range []struct {
+		name       string
+		renderHook string
+		want       string
+	}{
+		{name: "host envelope", want: `{"code":"server_error","message":"` + reason + ` (request id: worded-req)","data":null}`},
+		{name: "native.error", renderHook: `export const native = {error: function(ctx, error) { return {error: {code: error.code, message: error.message}}; }};`,
+			want: `{"error":{"code":"server_error","message":"` + reason + `"}}`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", nil)
+			c.Set(common.RequestIdKey, "worded-req")
+			c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: compileTaskRoutePlugin(t, genericTaskPluginSource+"\n"+testCase.renderHook)})
+			c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
+				Path: "/vendor/failure", Method: http.MethodPost,
+				Params: map[string]string{}, Query: map[string][]string{},
+			})
+
+			handled := RespondTaskPluginError(c, &dto.TaskError{
+				Code: "fail_to_fetch_task", Message: reason, StatusCode: http.StatusBadGateway, PluginWorded: true,
+			})
+
+			assert.True(t, handled)
+			assert.Equal(t, http.StatusBadGateway, recorder.Code)
+			assert.JSONEq(t, testCase.want, recorder.Body.String())
+		})
+	}
+}
+
 func TestTaskPluginErrorFallbackIsSanitized(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string

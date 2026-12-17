@@ -394,7 +394,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		// and fails over, whatever the plugin would call it.
 		if wording, ok := adaptor.(channel.TaskSubmitErrorWording); ok && !taskErr.UpstreamQuotaExhausted {
 			if message, handled := wording.WordSubmitError(c, resp, responseBody, info); handled {
-				return nil, service.TaskErrorWrapper(errors.New(message), "fail_to_fetch_task", resp.StatusCode)
+				worded := service.TaskErrorWrapper(errors.New(message), "fail_to_fetch_task", resp.StatusCode)
+				worded.PluginWorded = true
+				return nil, worded
 			}
 		}
 		return nil, taskErr

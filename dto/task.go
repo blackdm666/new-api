@@ -20,6 +20,10 @@ type TaskError struct {
 	// (a Google Cloud project with BILLING_DISABLED). Unlike a low balance it
 	// does not recover by itself, so the channel is disabled automatically.
 	UpstreamBillingDisabled bool `json:"-"`
+	// PluginWorded marks a message a submit-errors@1 plugin wrote for the
+	// customer. Native plugin routes pass it on whatever the status; every
+	// other 5xx message stays in the logs there.
+	PluginWorded bool `json:"-"`
 }
 
 type TaskData interface {
