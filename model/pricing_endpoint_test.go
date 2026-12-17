@@ -220,6 +220,48 @@ export const protocols = {openai_video: {
 	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeOpenAI}, byModel["qwen-max"])
 }
 
+// A Task Plugin channel answers only what its plugin claims, so its models must
+// not be offered on Chat Completions, where every request fails.
+func TestPricingListsOnlyClaimedEndpointsOnTaskPluginChannel(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	for key, surface := range map[string]string{
+		"pricing-native": `routes:[{method:"POST",path:"/v1/pricing-native",type:"submit",decode:"create",render:"created"}]};
+export const native = {create(ctx){return {kind:"submit",model:ctx.body.value.model,requestBody:ctx.body.value};},created(ctx,task){return {id:task.task_id};}`,
+		"pricing-image": `protocols:["openai_image"]};
+export const protocols = {openai_image:{decodeRequest(ctx){return {kind:"submit",model:ctx.model,requestBody:ctx.body.value};},render(){return {data:[]};}}`,
+	} {
+		_, err := jsplugin.DefaultRegistry.Register(`
+export const meta = {apiVersion:1,key:"`+key+`",name:"Pricing",version:"1.0.0",author:{name:"Test"},models:["`+key+`","`+key+`-undeclared"],fetchMode:"per_task",`+surface+`};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/submit"};}
+export function parseSubmitResponse(){return {taskId:"vendor"};}
+export function buildQueryRequest(){return {url:"https://provider.example"};}
+export function parseTaskResult(){return {status:"SUCCESS"};}
+`, jsplugin.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = jsplugin.DefaultRegistry.Unregister(key) })
+	}
+	insertPricingEndpointChannel(t, 221, constant.ChannelTypeTaskPlugin, dto.ChannelOtherSettings{})
+	insertPricingEndpointChannel(t, 222, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+	for _, name := range []string{"pricing-native", "pricing-native-undeclared", "pricing-image", "pricing-image-undeclared"} {
+		insertPricingEndpointAbility(t, 221, name)
+	}
+	insertPricingEndpointAbility(t, 222, "pricing-image-undeclared")
+	for name, endpoints := range map[string]string{
+		"pricing-native": `{"audio-generation":"/v1/audio/generations"}`,
+		"pricing-image":  `{"image-generation":"/v1/images/generations"}`,
+	} {
+		require.NoError(t, DB.Create(&Model{ModelName: name, Endpoints: endpoints, Status: 1, NameRule: NameRuleExact}).Error)
+	}
+
+	byModel := pricingEndpointTypesByModel(t)
+
+	assert.Equal(t, []constant.EndpointType{"audio-generation"}, byModel["pricing-native"])
+	assert.Empty(t, byModel["pricing-native-undeclared"])
+	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeImageGeneration}, byModel["pricing-image"])
+	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeImageGeneration, constant.EndpointTypeOpenAI}, byModel["pricing-image-undeclared"],
+		"another channel type keeps its own endpoints")
+}
+
 func TestInitChannelCacheInvalidatesPricingCache(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 

@@ -86,6 +86,12 @@ func IsVideoGenerationModel(g *jsplugin.RoutingGeneration, name string) bool {
 	if common.IsOpenAIVideoTaskModel(name) {
 		return true
 	}
+	return taskModelServesEndpoint(g, name, "/v1/videos") && !taskModelServesEndpoint(g, name, "/v1/images/generations")
+}
+
+// taskModelServesEndpoint reports whether a declared, alias-mapped or
+// channel-scoped plugin binds name to the host protocol behind POST path.
+func taskModelServesEndpoint(g *jsplugin.RoutingGeneration, name, path string) bool {
 	if g == nil {
 		return false
 	}
@@ -95,13 +101,10 @@ func IsVideoGenerationModel(g *jsplugin.RoutingGeneration, name string) bool {
 	} else if target, ok := ResolveTaskModelAlias(g, name); ok && target.Declared != "" {
 		lookup = target.Declared
 	}
-	servesEndpoint := func(path string) bool {
-		if _, ok := g.LookupEndpoint(http.MethodPost, path, lookup); ok {
-			return true
-		}
-		return len(DynamicTaskEndpointCandidates(g, http.MethodPost, path, name)) > 0
+	if _, ok := g.LookupEndpoint(http.MethodPost, path, lookup); ok {
+		return true
 	}
-	return servesEndpoint("/v1/videos") && !servesEndpoint("/v1/images/generations")
+	return len(DynamicTaskEndpointCandidates(g, http.MethodPost, path, name)) > 0
 }
 
 const taskAliasViewTTL = 60 * time.Second
