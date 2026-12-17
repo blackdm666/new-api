@@ -142,8 +142,29 @@ func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCusto
 	}
 	// Task video models are listed on the video API only, matching the text and
 	// image relays that reject them.
-	if IsVideoGenerationModel(jsplugin.DefaultRegistry.Generation(), ability.Model) {
+	generation := jsplugin.DefaultRegistry.Generation()
+	if IsVideoGenerationModel(generation, ability.Model) {
 		return []constant.EndpointType{constant.EndpointTypeOpenAIVideo}
+	}
+	// A Task Plugin channel has no relay of its own: it answers only the host
+	// protocols its plugin claims for the model. Native plugin routes have no
+	// endpoint type, so a model served only there lists what its metadata
+	// declares.
+	if ability.ChannelType == constant.ChannelTypeTaskPlugin {
+		var endpoints []constant.EndpointType
+		for _, protocol := range []struct {
+			path     string
+			endpoint constant.EndpointType
+		}{
+			{"/v1/images/generations", constant.EndpointTypeImageGeneration},
+			{"/v1/responses", constant.EndpointTypeOpenAIResponse},
+			{"/v1/videos", constant.EndpointTypeOpenAIVideo},
+		} {
+			if taskModelServesEndpoint(generation, ability.Model, protocol.path) {
+				endpoints = append(endpoints, protocol.endpoint)
+			}
+		}
+		return endpoints
 	}
 	if ability.ChannelType != constant.ChannelTypeAdvancedCustom {
 		return common.GetEndpointTypesByChannelType(ability.ChannelType, modelName)

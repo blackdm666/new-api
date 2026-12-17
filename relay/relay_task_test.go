@@ -889,11 +889,12 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 		wantCode    string
 		wantMessage string
 		wantQuota   bool
+		wantWorded  bool
 	}{
-		{"plugin words a 400", http.StatusBadRequest, `{"code":"invalid_request","message":"请求格式无效，请检查 JSON 请求体。","request_id":"req-9"}`, "fail_to_fetch_task", "素材无法下载，请换成公开的 https 链接，本次不扣费。", false},
-		{"plugin words a 502", http.StatusBadGateway, `<html>bad gateway</html>`, "fail_to_fetch_task", "视频服务暂时繁忙，请稍后重试，本次不扣费。", false},
-		{"hook that returns keeps the host message", http.StatusUnprocessableEntity, `{"message":"duration out of range"}`, "fail_to_fetch_task", "duration out of range", false},
-		{"exhausted provider account stays the host's", http.StatusPaymentRequired, `{"code":"invalid_request","msg":"积分不足"}`, "upstream_unavailable", taskUpstreamUnavailableMessage, true},
+		{"plugin words a 400", http.StatusBadRequest, `{"code":"invalid_request","message":"请求格式无效，请检查 JSON 请求体。","request_id":"req-9"}`, "fail_to_fetch_task", "素材无法下载，请换成公开的 https 链接，本次不扣费。", false, true},
+		{"plugin words a 502", http.StatusBadGateway, `<html>bad gateway</html>`, "fail_to_fetch_task", "视频服务暂时繁忙，请稍后重试，本次不扣费。", false, true},
+		{"hook that returns keeps the host message", http.StatusUnprocessableEntity, `{"message":"duration out of range"}`, "fail_to_fetch_task", "duration out of range", false, false},
+		{"exhausted provider account stays the host's", http.StatusPaymentRequired, `{"code":"invalid_request","msg":"积分不足"}`, "upstream_unavailable", taskUpstreamUnavailableMessage, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
@@ -923,6 +924,7 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			assert.Equal(t, tc.wantMessage, taskErr.Message)
 			assert.Equal(t, tc.wantMessage, taskErr.Error.Error(), "the user error log carries the same wording")
 			assert.Equal(t, tc.wantQuota, taskErr.UpstreamQuotaExhausted)
+			assert.Equal(t, tc.wantWorded, taskErr.PluginWorded, "only the plugin's own wording may pass native routes on a 5xx")
 			assert.False(t, taskErr.LocalError, "an upstream rejection keeps the channel retry rules")
 			if !tc.wantQuota {
 				assert.Equal(t, tc.status, taskErr.StatusCode)

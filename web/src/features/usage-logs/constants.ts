@@ -201,6 +201,11 @@ export const TASK_ACTIONS = {
   VIDEO_EDIT: 'edit',
   VIDEO_EXTEND: 'extend',
   VIDEO_UPSCALE: 'video_upscale',
+  // Task plugins: speech, music and sound (Seed Audio)
+  AUDIO_GENERATION: 'audio_generation',
+  VIDEO_TO_AUDIO: 'video_to_audio',
+  AUDIO_SEPARATION: 'audio_separation',
+  VIDEO_DUBBING: 'video_dubbing',
 } as const
 
 /**
@@ -333,6 +338,19 @@ export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_ACTIONS.VIDEO_EDIT]: { label: 'Video Edit', variant: 'blue' },
   [TASK_ACTIONS.VIDEO_EXTEND]: { label: 'Video Extend', variant: 'blue' },
   [TASK_ACTIONS.VIDEO_UPSCALE]: { label: 'Video Upscale', variant: 'blue' },
+  [TASK_ACTIONS.AUDIO_GENERATION]: {
+    label: 'Audio Generation',
+    variant: 'neutral',
+  },
+  [TASK_ACTIONS.VIDEO_TO_AUDIO]: {
+    label: 'Video to Audio',
+    variant: 'neutral',
+  },
+  [TASK_ACTIONS.AUDIO_SEPARATION]: {
+    label: 'Audio Separation',
+    variant: 'neutral',
+  },
+  [TASK_ACTIONS.VIDEO_DUBBING]: { label: 'Video Dubbing', variant: 'neutral' },
 }
 
 /**
