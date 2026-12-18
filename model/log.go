@@ -112,10 +112,18 @@ func assignDisplayLogIds(logs []*Log, startIdx int) {
 	}
 }
 
+// hideRouting clears what tells a user which channel and upstream request
+// served a log. Only administrators see them.
+func (log *Log) hideRouting() {
+	log.ChannelId = 0
+	log.ChannelName = ""
+	log.UpstreamRequestId = ""
+}
+
 func formatUserLogs(logs []*Log, startIdx int) {
 	hydrateTaskUsageTokens(logs)
 	for i := range logs {
-		logs[i].ChannelName = ""
+		logs[i].hideRouting()
 		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityUser)
 	}
 	assignDisplayLogIds(logs, startIdx)
@@ -714,7 +722,7 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
 		count++
 		log.Id = count
-		log.ChannelName = ""
+		log.hideRouting()
 		log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
 		return fn(log)
 	})
