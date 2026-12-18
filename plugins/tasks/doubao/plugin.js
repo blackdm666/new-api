@@ -16,6 +16,8 @@ const VIDEO_MODELS = {
   "doubao-seedance-2-0-mini-260615": { resolutions: ["480p", "720p"], maxDuration: 15, videoInput: true },
   "doubao-seedance-2-5-260628": { resolutions: ["480p", "720p", "1080p", "4k"], maxDuration: 30, videoInput: true, frameSetsRatio: true },
   "doubao-seedance-2-5-flash-261115": { resolutions: ["480p", "720p"], maxDuration: 30, videoInput: true, frameSetsRatio: true },
+  // Seedance 2.6 has no 480p tier, and so no draft mode, which is 480p only.
+  "doubao-seedance-2-6-261215": { resolutions: ["720p", "1080p", "4k"], maxDuration: 30, videoInput: true, frameSetsRatio: true },
 };
 // Every Ark resolution tier; an endpoint ID reached through channel mapping
 // without a declared profile keeps them all and the longest Seedance duration.
@@ -324,7 +326,7 @@ export const meta = {
   },
   // 1.4.0's Seedance native changes on the current host; Seedream streaming,
   // Base64 output and the unprefixed vendor paths need the newer host.
-  version: "1.4.0-88api.17",
+  version: "1.4.0-88api.18",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
   models: Object.keys(VIDEO_MODELS).concat(Object.keys(IMAGE_MODELS)),
@@ -694,6 +696,11 @@ function videoInputRatio(model, resolution, content) {
   if (model === "doubao-seedance-2-0-fast-260128") return video ? 22 / 37 : 1;
   if (model === "doubao-seedance-2-0-mini-260615") return video ? 14 / 23 : 1;
   if (model === "doubao-seedance-2-5-flash-261115") return video ? 28 / 46 : 1;
+  if (model === "doubao-seedance-2-6-261215") {
+    if (res === "1080p") return video ? 46 / 70 : 77 / 70;
+    if (res === "4k") return video ? 19 / 70 : 31 / 70;
+    return video ? 42 / 70 : 1;
+  }
   return 1;
 }
 
@@ -1225,8 +1232,8 @@ function videoReferenceContent(ctx) {
 // A channel whose base URL is outside the Ark domains reaches Seedance through
 // another New API gateway relaying the Ark task route. Such gateways check
 // `ratio` themselves and fail a task sent without one, where Ark would apply its
-// default; Seedance 2.5's first-frame tasks, for which Ark refuses a named
-// ratio, pass with adaptive.
+// default; the first-frame tasks of Seedance 2.5 and 2.6, for which Ark refuses
+// a named ratio, pass with adaptive.
 const ARK_HOSTS = /(^|\.)(volces\.com|volcengineapi\.com|bytepluses\.com|byteplusapi\.com)$/i;
 
 function arkGateway(ctx) {
@@ -1282,8 +1289,9 @@ function videoSubmitBody(ctx) {
     const ratio = [metadata.aspect_ratio, req.ratio, req.aspect_ratio, req.size].map(trimmed).find((value) => VIDEO_RATIO.test(value));
     if (ratio) body.ratio = ratio.toLowerCase();
   }
-  // Seedance 2.5 and 2.5 flash take the first frame's aspect ratio and reject
-  // any ratio sent with a first or last frame, such as the canvas's size 9:16.
+  // Seedance 2.5, 2.5 flash and 2.6 take the first frame's aspect ratio and
+  // reject any ratio sent with a first or last frame, such as the canvas's size
+  // 9:16.
   // A gateway that requires a ratio gets adaptive, which Ark accepts there.
   if (videoProfile(ctx).frameSetsRatio && body.content.some((item) => item.role === "first_frame" || item.role === "last_frame")) {
     if (gateway) body.ratio = "adaptive";
@@ -1349,8 +1357,8 @@ export function extractUsage(ctx) {
     return ratio === 1 ? null : { video_input_ratio: ratio };
   }
   const profile = videoProfile(ctx);
-  // A missing duration or -1 (the model picks the length; Seedance 2.5
-  // defaults to it) reserves the longest duration the model can produce.
+  // A missing duration or -1 (the model picks the length; Seedance 2.5 and 2.6
+  // default to it) reserves the longest duration the model can produce.
   const stated = req.seconds || req.duration || metadata.duration;
   let seconds = typeof stated === "number" || typeof stated === "string" ? Number(stated) : 0;
   if (!Number.isFinite(seconds) || seconds <= 0) {

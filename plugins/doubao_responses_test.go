@@ -302,6 +302,7 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		mini20  = "doubao-seedance-2-0-mini-260615"
 		v25     = "doubao-seedance-2-5-260628"
 		flash25 = "doubao-seedance-2-5-flash-261115"
+		v26     = "doubao-seedance-2-6-261215"
 	)
 	families := []struct {
 		models      []string
@@ -313,6 +314,7 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		{[]string{v20}, []string{"480p", "720p", "1080p", "4k"}, []string{"resolution", "tokens", "video_input"}},
 		{[]string{fast20, mini20, flash25}, []string{"480p", "720p"}, []string{"resolution", "tokens", "video_input"}},
 		{[]string{v25}, []string{"480p", "720p", "1080p", "4k"}, []string{"resolution", "tokens", "video_input"}},
+		{[]string{v26}, []string{"720p", "1080p", "4k"}, []string{"resolution", "tokens", "video_input"}},
 	}
 	profiled := make([]string, 0, len(plugin.Meta.Models))
 	for _, family := range families {
@@ -373,6 +375,10 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		{"2.5 flash rejects 1080p", flash25, map[string]any{"metadata": map[string]any{"resolution": "1080p"}}, nil, flash25 + " resolution must be one of 480p, 720p"},
 		{"2.5 offers 4k", v25, map[string]any{"metadata": map[string]any{"resolution": "4k"}},
 			map[string]any{"tokens": float64(972000), "resolution": "4k", "video_input": "none"}, ""},
+		{"2.6 offers 4k", v26, map[string]any{"metadata": map[string]any{"resolution": "4k"}},
+			map[string]any{"tokens": float64(972000), "resolution": "4k", "video_input": "none"}, ""},
+		{"2.6 has no 480p tier", v26, map[string]any{"metadata": map[string]any{"resolution": "480p"}}, nil, v26 + " resolution must be one of 720p, 1080p, 4k"},
+		{"2.6 rejects a 480p size", v26, map[string]any{"size": "854x480"}, nil, v26 + " resolution must be one of 720p, 1080p, 4k"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := map[string]any{"model": tc.model, "prompt": "a cat", "seconds": float64(5)}
@@ -481,6 +487,9 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 			{"2.5 without a duration keeps the Ark default", v25, map[string]any{
 				"model": v25, "prompt": "a cat", "metadata": map[string]any{"resolution": "720p"},
 			}, nil, 30 * 21600},
+			{"2.6 seconds from Responses or /v1/videos", v26, map[string]any{
+				"model": v26, "prompt": "a cat", "seconds": -1, "metadata": map[string]any{"resolution": "720p"},
+			}, float64(-1), 30 * 21600},
 			{"2.0 seconds from Responses or /v1/videos", v20, map[string]any{
 				"model": v20, "prompt": "a cat", "seconds": -1, "metadata": map[string]any{"resolution": "720p"},
 			}, float64(-1), 15 * 21600},
@@ -523,6 +532,41 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		assert.Equal(t, float64(-1), alibabaObject(t, value)["requestBody"].(map[string]any)["seconds"])
 		_, err = decode(map[string]any{"model": v20, "prompt": "a cat", "seconds": -2})
 		require.ErrorContains(t, err, "seconds must be -1 or between 1 and 3600")
+	})
+
+	// Legacy per-call pricing multiplies the price by the token price of the
+	// output tier relative to 720p without a reference video. Ark lists
+	// Seedance 2.6 at 70 / 42 (720p), 77 / 46 (1080p) and 31 / 19 (4K) CNY per
+	// million tokens without / with a reference video.
+	t.Run("2.6 legacy per-call ratios follow the Ark price list", func(t *testing.T) {
+		reference := []any{map[string]any{"type": "video_url", "role": "reference_video", "video_url": map[string]any{"url": "https://cdn.example/v.mp4"}}}
+		for _, tc := range []struct {
+			resolution string
+			content    []any
+			want       any
+		}{
+			{"720p", nil, nil},
+			{"720p", reference, 42.0 / 70},
+			{"1080p", nil, 77.0 / 70},
+			{"1080p", reference, 46.0 / 70},
+			{"4k", nil, 31.0 / 70},
+			{"4k", reference, 19.0 / 70},
+		} {
+			metadata := map[string]any{"resolution": tc.resolution}
+			if tc.content != nil {
+				metadata["content"] = tc.content
+			}
+			value, err := plugin.Engine.Call(t.Context(), "extractUsage", map[string]any{
+				"model": v26, "upstreamModel": v26, "usagePurpose": "billing_ratios",
+				"requestBody": map[string]any{"model": v26, "prompt": "a cat", "metadata": metadata},
+			})
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.Nil(t, value, tc.resolution)
+				continue
+			}
+			assert.Equal(t, map[string]any{"video_input_ratio": tc.want}, alibabaObject(t, value), tc.resolution)
+		}
 	})
 
 	t.Run("completion overlays only resolutions the model offers", func(t *testing.T) {
@@ -1634,13 +1678,15 @@ func TestDoubaoVideoReferenceFields(t *testing.T) {
 		assert.Equal(t, "9:16", body["ratio"], "reference images keep the ratio")
 	})
 
-	t.Run("2.5 frames drop the ratio, 2.0 frames keep it", func(t *testing.T) {
+	t.Run("2.5 and 2.6 frames drop the ratio, 2.0 frames keep it", func(t *testing.T) {
 		value := map[string]any{"prompt": "four kids run", "seconds": 4, "size": "16:9", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}}
-		value["model"] = "doubao-seedance-2-5-260628"
-		body, _, _ := submit(t, "doubao-seedance-2-5-260628", value)
-		assert.NotContains(t, body, "ratio")
+		for _, model := range []string{"doubao-seedance-2-5-260628", "doubao-seedance-2-6-261215"} {
+			value["model"] = model
+			body, _, _ := submit(t, model, value)
+			assert.NotContains(t, body, "ratio", model)
+		}
 		value["model"] = v20
-		body, _, _ = submit(t, v20, value)
+		body, _, _ := submit(t, v20, value)
 		assert.Equal(t, "16:9", body["ratio"])
 	})
 
@@ -1671,6 +1717,8 @@ func TestDoubaoVideoReferenceFields(t *testing.T) {
 			{"reference images without ratio", v20, map[string]any{"prompt": "a cat", "images": []any{"https://cdn.example/a.png"}}, "16:9"},
 			{"2.0 first frame without ratio", v20, map[string]any{"prompt": "a cat", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}}, "adaptive"},
 			{"2.5 first frame with a ratio", v25, map[string]any{"prompt": "a cat", "size": "16:9", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}}, "adaptive"},
+			{"2.6 first frame with a ratio", "doubao-seedance-2-6-261215", map[string]any{"prompt": "a cat", "size": "16:9", "metadata": map[string]any{"firstFrame": "https://cdn.example/a.png"}}, "adaptive"},
+			{"2.6 reference images keep a named ratio", "doubao-seedance-2-6-261215", map[string]any{"prompt": "a cat", "size": "9:16", "images": []any{"https://cdn.example/a.png"}}, "9:16"},
 			{"reference video without ratio", v20, map[string]any{"prompt": "a cat", "videos": []any{"https://cdn.example/v.mp4"}}, "adaptive"},
 		}
 		for _, tc := range cases {
