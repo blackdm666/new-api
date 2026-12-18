@@ -351,6 +351,17 @@ type GeminiPart struct {
 	CodeExecutionResult *GeminiPartCodeExecutionResult `json:"codeExecutionResult,omitempty"`
 	// Optional. Speaker (and delivery style) of this turn for multi-speaker TTS, e.g. {"speaker":"Joe"}.
 	SpeechMetadata json.RawMessage `json:"speechMetadata,omitempty"`
+	// ToolCall is a built-in tool invocation that ran on the server, returned
+	// when the request sets toolConfig.includeServerSideToolInvocations. It is
+	// read from upstream responses to count billable tool use and is never
+	// serialized.
+	ToolCall *GeminiServerToolCall `json:"-"`
+}
+
+// GeminiServerToolCall is the toolCall part of a Gemini response.
+type GeminiServerToolCall struct {
+	ToolType string          `json:"toolType,omitempty"`
+	Args     json.RawMessage `json:"args,omitempty"`
 }
 
 // UnmarshalJSON accepts snake_case aliases for inline data and media processing.
@@ -359,9 +370,10 @@ func (p *GeminiPart) UnmarshalJSON(data []byte) error {
 	type Alias GeminiPart
 	var aux struct {
 		Alias
-		InlineDataSnake      *GeminiInlineData `json:"inline_data,omitempty"` // snake_case variant
-		SpeechMetadataSnake  json.RawMessage   `json:"speech_metadata,omitempty"`
-		MediaProcessingSnake json.RawMessage   `json:"media_processing,omitempty"`
+		InlineDataSnake      *GeminiInlineData     `json:"inline_data,omitempty"` // snake_case variant
+		SpeechMetadataSnake  json.RawMessage       `json:"speech_metadata,omitempty"`
+		MediaProcessingSnake json.RawMessage       `json:"media_processing,omitempty"`
+		ServerToolCall       *GeminiServerToolCall `json:"toolCall,omitempty"`
 	}
 
 	if err := kitutil.Unmarshal(data, &aux); err != nil {
@@ -383,6 +395,7 @@ func (p *GeminiPart) UnmarshalJSON(data []byte) error {
 	if aux.MediaProcessingSnake != nil {
 		p.MediaProcessing = aux.MediaProcessingSnake
 	}
+	p.ToolCall = aux.ServerToolCall
 	// Other fields like Text, FunctionCall etc. are already populated via aux.Alias
 
 	return nil

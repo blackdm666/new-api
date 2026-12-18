@@ -310,3 +310,101 @@ func TestResponsesFunctionWithTopLevelOneOfIsFlattenedForClaude(t *testing.T) {
 	}, functions[2]["input_schema"])
 	assert.True(t, hasDiagnosticCode(diagnostics, "claude_top_level_schema_union_flattened"))
 }
+
+// Gemini answers 400 to built-in tools next to function declarations unless
+// toolConfig.includeServerSideToolInvocations is set, so a converted request
+// that carries both must set it. A native Gemini request keeps the client's
+// own toolConfig.
+func TestGeminiTargetEnablesServerSideToolInvocationsForMixedTools(t *testing.T) {
+	t.Parallel()
+
+	webSearch := map[string]any{"type": "web_search"}
+	lookup := map[string]any{"type": "function", "name": "lookup", "parameters": map[string]any{"type": "object"}}
+	responsesRequest := func(toolChoice any, tools ...map[string]any) *dto.OpenAIResponsesRequest {
+		rawTools, err := kitutil.Marshal(tools)
+		require.NoError(t, err)
+		request := &dto.OpenAIResponsesRequest{Model: "gpt-test", Tools: rawTools}
+		if toolChoice != nil {
+			request.ToolChoice, err = kitutil.Marshal(toolChoice)
+			require.NoError(t, err)
+		}
+		return request
+	}
+	nativeTools, err := kitutil.Marshal([]map[string]any{
+		{"googleSearch": map[string]any{}},
+		{"functionDeclarations": []map[string]any{{"name": "lookup"}}},
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name           string
+		source         types.RelayFormat
+		request        any
+		wantToolKeys   []string
+		wantToolConfig string
+	}{
+		{
+			name:           "search and function with tool choice",
+			source:         types.RelayFormatOpenAIResponses,
+			request:        responsesRequest("auto", webSearch, lookup),
+			wantToolKeys:   []string{"googleSearch", "functionDeclarations"},
+			wantToolConfig: `{"functionCallingConfig":{"mode":"AUTO"},"includeServerSideToolInvocations":true}`,
+		},
+		{
+			name:           "search and function without tool choice",
+			source:         types.RelayFormatOpenAIResponses,
+			request:        responsesRequest(nil, webSearch, lookup),
+			wantToolKeys:   []string{"googleSearch", "functionDeclarations"},
+			wantToolConfig: `{"includeServerSideToolInvocations":true}`,
+		},
+		{
+			name:           "function only",
+			source:         types.RelayFormatOpenAIResponses,
+			request:        responsesRequest("auto", lookup),
+			wantToolKeys:   []string{"functionDeclarations"},
+			wantToolConfig: `{"functionCallingConfig":{"mode":"AUTO"}}`,
+		},
+		{
+			name:         "search only",
+			source:       types.RelayFormatOpenAIResponses,
+			request:      responsesRequest(nil, webSearch),
+			wantToolKeys: []string{"googleSearch"},
+		},
+		{
+			name:         "native Gemini request is not rewritten",
+			source:       types.RelayFormatGemini,
+			request:      &dto.GeminiChatRequest{Tools: nativeTools},
+			wantToolKeys: []string{"googleSearch", "functionDeclarations"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, set, err := ExtractRequest(tt.source, tt.request)
+			require.NoError(t, err)
+			out, _, err := AttachRequest(types.RelayFormatGemini, &dto.GeminiChatRequest{}, set, &convmeta.Options{})
+			require.NoError(t, err)
+			target, ok := out.(*dto.GeminiChatRequest)
+			require.True(t, ok)
+
+			var groups []map[string]any
+			require.NoError(t, kitutil.Unmarshal(target.Tools, &groups))
+			var toolKeys []string
+			for _, group := range groups {
+				for key := range group {
+					toolKeys = append(toolKeys, key)
+				}
+			}
+			assert.ElementsMatch(t, tt.wantToolKeys, toolKeys)
+
+			if tt.wantToolConfig == "" {
+				assert.Nil(t, target.ToolConfig)
+				return
+			}
+			toolConfig, err := kitutil.Marshal(target.ToolConfig)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.wantToolConfig, string(toolConfig))
+		})
+	}
+}

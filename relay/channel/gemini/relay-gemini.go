@@ -110,17 +110,33 @@ func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
 // queries count like web-search queries; Google documents no separate rule.
 // Google documents no response field holding the billed count, so the unique
 // query set is the best available evidence, not a guaranteed match.
+// A request that sets toolConfig.includeServerSideToolInvocations gets its
+// searches back as toolCall parts and no groundingMetadata; their queries
+// join the same set.
 type geminiGroundingCounter struct {
 	queries map[string]struct{}
 }
 
 func (g *geminiGroundingCounter) observe(response *dto.GeminiChatResponse) {
 	for _, candidate := range response.Candidates {
-		metadata := candidate.GroundingMetadata
-		if metadata == nil {
-			continue
+		var queries []string
+		if metadata := candidate.GroundingMetadata; metadata != nil {
+			queries = slices.Concat(metadata.WebSearchQueries, metadata.ImageSearchQueries)
 		}
-		for _, query := range slices.Concat(metadata.WebSearchQueries, metadata.ImageSearchQueries) {
+		for _, part := range candidate.Content.Parts {
+			call := part.ToolCall
+			if call == nil || (call.ToolType != "GOOGLE_SEARCH_WEB" && call.ToolType != "GOOGLE_SEARCH_IMAGE") {
+				continue
+			}
+			var args struct {
+				Queries []string `json:"queries"`
+			}
+			if err := common.Unmarshal(call.Args, &args); err != nil {
+				continue
+			}
+			queries = append(queries, args.Queries...)
+		}
+		for _, query := range queries {
 			query = strings.TrimSpace(query)
 			if query == "" {
 				continue
