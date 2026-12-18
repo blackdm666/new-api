@@ -931,9 +931,10 @@ func TestGeminiChatHandlerPromptOnlyUsageReplacesAudioCandidateDetail(t *testing
 }
 
 // Google Search grounding records the unique trimmed non-empty queries
-// (webSearchQueries and imageSearchQueries of every candidate, across every
-// stream frame) under google_search and one grounded prompt when any query
-// exists; the tool price table decides which of the two a model pays for.
+// (webSearchQueries and imageSearchQueries of every candidate, and the queries
+// of server-side search toolCall parts, across every stream frame) under
+// google_search and one grounded prompt when any query exists; the tool price
+// table decides which of the two a model pays for.
 func TestGeminiHandlersCountGroundingQueries(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	oldStreamingTimeout := constant.StreamingTimeout
@@ -998,6 +999,41 @@ func TestGeminiHandlersCountGroundingQueries(t *testing.T) {
 			frames: []string{
 				`{"candidates":[{` + text + `,"groundingMetadata":{"webSearchQueries":["q1","q2"]}}]}`,
 				`{"candidates":[{` + text + `,"groundingMetadata":{"webSearchQueries":["q1","q2"]}}]}`,
+			},
+			want: grounded(2),
+		},
+		{
+			// includeServerSideToolInvocations: searches come back as toolCall
+			// parts and the response has no groundingMetadata.
+			name: "server-side search tool calls",
+			frames: []string{`{"candidates":[{"content":{"role":"model","parts":[` +
+				`{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["go release","go release "," "]},"id":"c1"},"thoughtSignature":"c2ln"},` +
+				`{"toolResponse":{"toolType":"GOOGLE_SEARCH_WEB","response":{"search_suggestions":"x"},"id":"c1"},"thoughtSignature":"c2ln"},` +
+				`{"toolCall":{"toolType":"GOOGLE_SEARCH_IMAGE","args":{"queries":["gopher mascot"]},"id":"c2"}},` +
+				`{"functionCall":{"name":"lookup","args":{}}}]}}]}`},
+			want: grounded(2),
+		},
+		{
+			name: "tool calls and grounding metadata share one query set",
+			frames: []string{`{"candidates":[{"content":{"role":"model","parts":[` +
+				`{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["q1","q2"]},"id":"c1"}}]},` +
+				`"groundingMetadata":{"webSearchQueries":["q2","q3"]}}]}`},
+			want: grounded(3),
+		},
+		{
+			name: "other server-side tools are not searches",
+			frames: []string{`{"candidates":[{"content":{"role":"model","parts":[` +
+				`{"toolCall":{"toolType":"URL_CONTEXT","args":{"urls":["https://a.example"],"queries":["q1"]},"id":"c1"}},` +
+				`{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":"q1","id":"c2"}},` +
+				`{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","id":"c3"}},{"text":"ok"}]}}]}`},
+			want: map[string]int{},
+		},
+		{
+			name:   "stream tool calls across frames",
+			stream: true,
+			frames: []string{
+				`{"candidates":[{"content":{"role":"model","parts":[{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["q1"]},"id":"c1"}}]}}]}`,
+				`{"candidates":[{"content":{"role":"model","parts":[{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["q1","q2"]},"id":"c2"}}]}}]}`,
 			},
 			want: grounded(2),
 		},

@@ -812,6 +812,9 @@ func attachGeminiRequest(request any, set Set, options *convmeta.Options) (any, 
 			))
 		}
 	}
+	// Every tool gathered so far is a Gemini built-in tool; the function
+	// declarations join them below.
+	builtInTools := len(tools) > 0
 	if len(functions) > 0 {
 		tools = append(tools, map[string]any{"functionDeclarations": functions})
 	}
@@ -827,6 +830,14 @@ func attachGeminiRequest(request any, set Set, options *convmeta.Options) (any, 
 		return target, append(diagnostics, toolChoiceWithoutToolsDiagnostics(set)...), nil
 	}
 	config, choiceDiagnostics := encodeGeminiChoice(responsesCustomToolChoice(set.Choice, customTools))
+	if builtInTools {
+		// Gemini answers 400 to built-in tools next to function declarations
+		// unless the request turns on server-side tool invocations.
+		if config == nil {
+			config = &dto.ToolConfig{}
+		}
+		config.IncludeServerSideToolInvocations = kitutil.GetPointer(true)
+	}
 	target.ToolConfig = config
 	diagnostics = append(diagnostics, choiceDiagnostics...)
 	if set.ParallelAllowed != nil && !*set.ParallelAllowed {
