@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/tokenkit"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -1091,15 +1094,16 @@ func TestGeminiHandlersSettleReturnedImageCount(t *testing.T) {
 	}
 
 	cases := []struct {
-		name        string
-		stream      bool
-		perImage    bool
-		response    dto.GeminiChatResponse
-		wantBilling *int
+		name            string
+		stream          bool
+		perImage        bool
+		textOnlyRequest bool
+		response        dto.GeminiChatResponse
+		wantBilling     *int
 	}{
 		{name: "non-stream bills every delivered image", perImage: true, response: twoCandidates, wantBilling: new(2)},
 		{name: "stream bills every delivered image", stream: true, perImage: true, response: twoCandidates, wantBilling: new(2)},
-		{name: "no image keeps reserved quantity", perImage: true, response: textOnly},
+		{name: "text-only request keeps reserved quantity", perImage: true, textOnlyRequest: true, response: textOnly},
 		{name: "token priced model is untouched", response: twoCandidates},
 	}
 	for _, tc := range cases {
@@ -1113,6 +1117,9 @@ func TestGeminiHandlersSettleReturnedImageCount(t *testing.T) {
 			if tc.perImage {
 				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{EstimatedImageCount: new(1)}
 			}
+			if tc.textOnlyRequest {
+				info.Request = &dto.GeminiChatRequest{GenerationConfig: dto.GeminiChatGenerationConfig{ResponseModalities: []string{"TEXT"}}}
+			}
 			body, err := common.Marshal(tc.response)
 			require.NoError(t, err)
 
@@ -1125,6 +1132,121 @@ func TestGeminiHandlersSettleReturnedImageCount(t *testing.T) {
 			}
 			require.Nil(t, apiErr)
 			assert.Equal(t, tc.wantBilling, info.BillingImageCount)
+		})
+	}
+}
+
+// 88API: image relays that answer with a fileData link get the image inlined,
+// and an image request that still delivers no image fails without charge:
+// retryable before anything was sent, a terminal stream error afterwards.
+func TestGeminiImageResponsesInlineFileDataAndRequireAnImage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 300
+	t.Cleanup(func() { constant.StreamingTimeout = oldStreamingTimeout })
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-image-bytes")
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/img.png" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	t.Cleanup(imageServer.Close)
+
+	fetchSetting := system_setting.GetFetchSetting()
+	previousFetch := *fetchSetting
+	t.Cleanup(func() { *fetchSetting = previousFetch })
+	if service.GetSSRFProtectedHTTPClient() == nil {
+		service.InitHttpClient()
+	}
+
+	fileDataBody := `{"candidates":[{"content":{"role":"model","parts":[{"fileData":{"fileUri":"` + imageServer.URL + `/img.png","mimeType":"image/jpeg"}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":21,"candidatesTokenCount":1290,"totalTokenCount":1311}}`
+	brokenLinkBody := strings.Replace(fileDataBody, "/img.png", "/missing.png", 1)
+	textOnlyBody := `{"candidates":[{"content":{"role":"model","parts":[{"text":"here is your picture"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":21,"candidatesTokenCount":5,"totalTokenCount":26}}`
+	blockedBody := `{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"IMAGE_SAFETY"}],"usageMetadata":{"promptTokenCount":21,"totalTokenCount":21}}`
+	inlinedPayload := base64.StdEncoding.EncodeToString(pngBytes)
+
+	cases := []struct {
+		name          string
+		handler       string // native, native-stream, chat
+		body          string
+		modalities    []string
+		ssrf          bool
+		wantErr       bool
+		wantSkipRetry bool
+		wantInlined   bool
+	}{
+		{name: "native fileData image is inlined", handler: "native", body: fileDataBody, wantInlined: true},
+		{name: "native stream fileData image is inlined", handler: "native-stream", body: fileDataBody, wantInlined: true},
+		{name: "chat fileData image is delivered", handler: "chat", body: fileDataBody},
+		{name: "native text-only answer to image model fails retryably", handler: "native", body: textOnlyBody, wantErr: true},
+		{name: "chat text-only answer to image model fails retryably", handler: "chat", body: textOnlyBody, wantErr: true},
+		{name: "stream text-only answer ends with a non-retryable error", handler: "native-stream", body: textOnlyBody, wantErr: true, wantSkipRetry: true},
+		{name: "undownloadable link counts as no image", handler: "native", body: brokenLinkBody, wantErr: true},
+		{name: "private link is not fetched under SSRF protection", handler: "native", body: fileDataBody, ssrf: true, wantErr: true},
+		{name: "explicit text-only request may answer text", handler: "native", body: textOnlyBody, modalities: []string{"TEXT"}},
+		{name: "safety block passes through", handler: "native", body: blockedBody},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fetchSetting.EnableSSRFProtection = tc.ssrf
+			fetchSetting.AllowPrivateIp = false
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-nano-banana-3:generateContent", nil)
+			info := &relaycommon.RelayInfo{
+				OriginModelName:       "gemini-nano-banana-3",
+				RelayFormat:           types.RelayFormatGemini,
+				ChannelMeta:           &relaycommon.ChannelMeta{UpstreamModelName: "gemini-nano-banana-3"},
+				TieredBillingSnapshot: &billingexpr.BillingSnapshot{EstimatedImageCount: new(1)},
+			}
+			if tc.modalities != nil {
+				info.Request = &dto.GeminiChatRequest{GenerationConfig: dto.GeminiChatGenerationConfig{ResponseModalities: tc.modalities}}
+			}
+
+			var apiErr *types.NewAPIError
+			var streamed []string
+			switch tc.handler {
+			case "native":
+				_, apiErr = GeminiTextGenerationHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))})
+			case "native-stream":
+				info.IsStream = true
+				resp := &http.Response{Body: io.NopCloser(strings.NewReader(`data: {"candidates":[{"content":{"role":"model","parts":[{"text":"drawing"}]}}]}` + "\ndata: " + tc.body + "\n"))}
+				_, apiErr = geminiStreamHandler(c, info, resp, func(data string, _ *dto.GeminiChatResponse) bool {
+					streamed = append(streamed, data)
+					info.SendResponseCount++
+					return true
+				})
+			case "chat":
+				info.RelayFormat = types.RelayFormatOpenAI
+				_, apiErr = GeminiChatHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))})
+			}
+
+			if tc.wantErr {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+				assert.Equal(t, types.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
+				assert.Equal(t, tc.wantSkipRetry, types.IsSkipRetryError(apiErr))
+				if tc.handler != "native-stream" {
+					assert.Empty(t, recorder.Body.String(), "nothing may reach the client before a retry")
+				}
+				return
+			}
+			require.Nil(t, apiErr)
+			if !tc.wantInlined {
+				return
+			}
+			delivered := recorder.Body.String()
+			if tc.handler == "native-stream" {
+				delivered = strings.Join(streamed, "\n")
+			}
+			assert.NotContains(t, delivered, "fileData")
+			assert.Contains(t, delivered, `"inlineData":{"mimeType":"image/png","data":"`+inlinedPayload+`"}`)
+			assert.Equal(t, new(1), info.BillingImageCount)
 		})
 	}
 }
