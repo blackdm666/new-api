@@ -392,9 +392,13 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var streamErr error
 	var accumulatedUsageMetadata *dto.GeminiUsageMetadata
 	var grounding geminiGroundingCounter
+	var blocked bool
 	responseText := strings.Builder{}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if strings.Contains(data, "fileData") || strings.Contains(data, "file_data") {
+			data = string(inlineGeminiFileDataImages(c, info, []byte(data)))
+		}
 		var geminiResponse dto.GeminiChatResponse
 		if err := common.UnmarshalJsonStr(data, &geminiResponse); err != nil {
 			streamErr = fmt.Errorf("unmarshal Gemini stream response: %w", err)
@@ -426,6 +430,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		// 统计图片和音频输出
 		inlineOutput.observe(&geminiResponse)
 		billableImageCount += geminiResponseBillableImageCount(&geminiResponse)
+		blocked = blocked || geminiResponseBlocked(&geminiResponse)
 		responseText.WriteString(geminiResponseUsageText(&geminiResponse))
 
 		// 更新使用量统计
@@ -465,6 +470,10 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 	if streamErr != nil {
 		return usage, types.NewOpenAIError(streamErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	}
+	if billableImageCount == 0 && !blocked && geminiRequestExpectsImage(info) &&
+		info.StreamStatus.IsNormalEnd() && !isGeminiDownstreamStop(c, info) {
+		return usage, geminiNoImageError(c, info, info.SendResponseCount > 0)
 	}
 	if info.StreamStatus != nil && !info.StreamStatus.IsNormalEnd() {
 		logger.LogWarn(c, common.LogText("Gemini stream ended unexpectedly: %s", info.StreamStatus.Summary()))
@@ -618,6 +627,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 	service.CloseResponseBodyGracefully(resp)
 	logger.LogDebug(c, "Gemini response body: %s", responseBody)
+	responseBody = inlineGeminiFileDataImages(c, info, responseBody)
 	var geminiResponse dto.GeminiChatResponse
 	err = common.Unmarshal(responseBody, &geminiResponse)
 	if err != nil {
@@ -663,6 +673,9 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 			})
 		}
 		return &usage, nil
+	}
+	if geminiRequestExpectsImage(info) && geminiResponseBillableImageCount(&geminiResponse) == 0 && !geminiResponseBlocked(&geminiResponse) {
+		return nil, geminiNoImageError(c, info, false)
 	}
 	fullTextResponse := responseGeminiChat2OpenAI(c, &geminiResponse)
 	fullTextResponse.Model = info.UpstreamModelName
