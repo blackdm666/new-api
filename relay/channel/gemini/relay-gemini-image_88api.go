@@ -37,7 +37,7 @@ const (
 	geminiFileDataImageMaxBytes   = 64 << 20
 	geminiFileDataImageMaxCount   = 8
 	geminiFileDataDownloadTimeout = 60 * time.Second
-	geminiImageAlertWindow        = time.Hour
+	geminiImageAlertWindow        = 24 * time.Hour
 
 	geminiImageAlertFileData = "file_data"
 	geminiImageAlertNoImage  = "no_image"
@@ -217,7 +217,11 @@ func downloadGeminiFileDataImage(c *gin.Context, uri string, declaredMime string
 // failure, so the next channel gets the request; afterwards it only ends the
 // stream, which still releases the charge.
 func geminiNoImageError(c *gin.Context, info *relaycommon.RelayInfo, streamStarted bool) *types.NewAPIError {
-	alertGeminiImageChannel(c, info, geminiImageAlertNoImage)
+	// A client that already gave up (e.g. a slow channel ran past its timeout)
+	// cancels the fileData download too; that is not the channel's fault.
+	if c == nil || c.Request == nil || c.Request.Context().Err() == nil {
+		alertGeminiImageChannel(c, info, geminiImageAlertNoImage)
+	}
 	if streamStarted {
 		return types.NewErrorWithStatusCode(errGeminiNoImage, types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 	}
@@ -227,8 +231,11 @@ func geminiNoImageError(c *gin.Context, info *relaycommon.RelayInfo, streamStart
 // geminiImageAlertSent remembers alerts sent by this node when Redis is off.
 var geminiImageAlertSent sync.Map
 
+// geminiImageAlertNotify sends the alert; tests replace it.
+var geminiImageAlertNotify = service.NotifyChannelWatchers
+
 // alertGeminiImageChannel tells the channel watchers, at most once per channel
-// and kind per hour (across all nodes when Redis is on), that a channel
+// per day for both kinds together (across all nodes when Redis is on), that a channel
 // returned fileData images or image requests without an image, so its routing
 // can be reviewed.
 func alertGeminiImageChannel(c *gin.Context, info *relaycommon.RelayInfo, kind string) {
@@ -238,7 +245,7 @@ func alertGeminiImageChannel(c *gin.Context, info *relaycommon.RelayInfo, kind s
 	channelId := info.ChannelId
 	model := info.OriginModelName
 	common.SysLog(common.LogText("gemini image channel anomaly: channel #%d, kind %s, model %s", channelId, kind, model))
-	key := fmt.Sprintf("gemini_image_alert:%d:%s", channelId, kind)
+	key := fmt.Sprintf("gemini_image_alert:%d", channelId)
 	if common.RedisEnabled {
 		claimed, err := common.RDB.SetNX(context.Background(), key, "1", geminiImageAlertWindow).Result()
 		if err != nil || !claimed {
@@ -260,7 +267,7 @@ func alertGeminiImageChannel(c *gin.Context, info *relaycommon.RelayInfo, kind s
 		channelName = common.GetContextKeyString(c, constant.ContextKeyChannelName)
 	}
 	params := map[string]any{"Name": channelName, "Id": channelId, "Model": model}
-	go service.NotifyChannelWatchers(fmt.Sprintf("gemini_image_%s_%d", kind, channelId), func(lang string) (string, string) {
+	go geminiImageAlertNotify(fmt.Sprintf("gemini_image_%s_%d", kind, channelId), func(lang string) (string, string) {
 		return i18n.Translate(lang, subjectKey, params), i18n.Translate(lang, contentKey, params)
 	})
 }
