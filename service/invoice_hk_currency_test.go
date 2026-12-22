@@ -23,6 +23,7 @@ type fakeInvoiceCurrencyServers struct {
 	charged map[string]int64 // out_trade_no → HKD cents charged by the gateway
 	missing map[string]bool  // orders the gateway does not know
 	down    bool
+	refuse  string // error message answered with code -1 for every order
 	days    []string
 	queries int
 }
@@ -60,6 +61,10 @@ func withInvoiceHongKongCurrencyServers(t *testing.T, rate string) *fakeInvoiceC
 			return
 		}
 		order := params["out_trade_no"]
+		if fake.refuse != "" {
+			fmt.Fprintf(w, `{"code":-1,"msg":%q}`, fake.refuse)
+			return
+		}
 		if fake.missing[order] {
 			fmt.Fprint(w, `{"code":-1,"msg":"订单号不存在"}`)
 			return
@@ -124,6 +129,35 @@ func TestInvoiceHongKongBillLines(t *testing.T) {
 	fake.down = false
 	_, err = invoiceHongKongBillLines(context.Background(), []*model.TopUp{order("USR1NOUNKNOWN", paymentMethodAlipayGlobal, model.PaymentProviderEpay, 950)})
 	assert.Error(t, err, "a gateway reply without the charged amount leaves the bill to finance")
+}
+
+// The gateway deletes orders after 14 days. A request with such an Alipay
+// Global order is still billed: the kept order at the charged amount, the
+// deleted one converted from our own CNY price.
+func TestInvoiceHongKongBillLinesConvertsPurgedAlipayGlobalOrder(t *testing.T) {
+	fake := withInvoiceHongKongCurrencyServers(t, "1.1777")
+	order := func(tradeNo string, money float64, paidAt time.Time) *model.TopUp {
+		return &model.TopUp{TradeNo: tradeNo, PaymentMethod: paymentMethodAlipayGlobal, PaymentProvider: model.PaymentProviderEpay,
+			Money: money, CompleteTime: paidAt.Unix(), Status: common.TopUpStatusSuccess}
+	}
+	kept := order("USR1NOKEPT", 490, time.Date(2026, 12, 20, 11, 34, 2, 0, time.UTC))
+	purged := order("USR1NOPURGED", 950, time.Date(2026, 11, 24, 7, 12, 8, 0, time.UTC))
+	fake.charged[kept.TradeNo] = 56851
+	fake.missing[purged.TradeNo] = true
+
+	lines, err := invoiceHongKongBillLines(context.Background(), []*model.TopUp{kept, purged})
+	require.NoError(t, err)
+	require.Len(t, lines, 2)
+	assert.Equal(t, int64(56851), lines[0].Cents)
+	assert.Empty(t, lines[0].Note)
+	assert.Equal(t, int64(111882), lines[1].Cents, "95,000 × 1.1777 = 111,881.5")
+	assert.Equal(t, "按 2026-11-24 匯率 1 CNY = 1.1777 HKD 折算自 CNY 950.00", lines[1].Note)
+	assert.Equal(t, []string{"2026-11-24"}, fake.rateDays())
+
+	// Any other refusal is not a deleted order, even with the same code.
+	fake.refuse = "MD5签名校验失败"
+	_, err = invoiceHongKongBillLines(context.Background(), []*model.TopUp{purged})
+	assert.ErrorContains(t, err, "MD5签名校验失败")
 }
 
 func TestInvoiceEpaySign(t *testing.T) {
