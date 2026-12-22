@@ -23,8 +23,9 @@ import (
 
 // Hong Kong bills are issued in HKD. An order paid in HKD (Alipay Global
 // through the payment gateway) is billed at the amount Antom actually
-// charged; any other order is converted from its CNY price at the CNY→HKD
-// rate of its payment date, and the line says so.
+// charged; any other order, and one the gateway no longer keeps, is converted
+// from its CNY price at the CNY→HKD rate of its payment date, and the line
+// says so.
 const invoiceHongKongBillCurrency = "HKD"
 
 var (
@@ -34,8 +35,8 @@ var (
 )
 
 // paymentMethodAlipayGlobal is charged in HKD by the gateway; its bill line
-// must use the charged amount, so a failed lookup is not papered over with
-// a converted one.
+// must use the charged amount while the gateway still has the order, so a
+// failed lookup is not papered over with a converted one.
 const paymentMethodAlipayGlobal = "alipayglobal"
 
 var invoiceCurrencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -67,14 +68,17 @@ func invoiceHongKongBillLines(ctx context.Context, orders []*model.TopUp) ([]inv
 	for _, order := range orders {
 		cny := invoiceOrderCNYCents(order)
 		paid, err := invoiceGatewayPaidAmount(ctx, order)
-		if err != nil && order.PaymentMethod == paymentMethodAlipayGlobal {
+		// The gateway deletes its orders after 14 days; such an order can only
+		// be billed from our own CNY price.
+		purged := errors.Is(err, errInvoiceGatewayOrderNotFound)
+		if err != nil && !purged && order.PaymentMethod == paymentMethodAlipayGlobal {
 			return nil, fmt.Errorf("order %s: charged HKD amount: %w", order.TradeNo, err)
 		}
 		if err == nil && paid.Currency == invoiceHongKongBillCurrency {
 			lines = append(lines, invoiceHongKongBillLine{Order: order, Cents: paid.Minor})
 			continue
 		}
-		if order.PaymentMethod == paymentMethodAlipayGlobal {
+		if order.PaymentMethod == paymentMethodAlipayGlobal && !purged {
 			return nil, fmt.Errorf("order %s: gateway reported no HKD charge", order.TradeNo)
 		}
 		day := time.Unix(invoiceOrderPaidAt(order), 0).In(invoiceHongKongBillLocation).Format("2006-01-02")
@@ -102,7 +106,15 @@ type invoicePaidAmount struct {
 	Minor    int64
 }
 
-var errInvoiceGatewayUnavailable = errors.New("payment gateway is not configured")
+var (
+	errInvoiceGatewayUnavailable   = errors.New("payment gateway is not configured")
+	errInvoiceGatewayOrderNotFound = errors.New("payment gateway no longer has the order")
+)
+
+// invoiceGatewayOrderNotFoundMessage is how the gateway answers pay/query for
+// an unknown order. Every query error shares code -1, so only the message
+// tells a deleted order from a rejected request.
+const invoiceGatewayOrderNotFoundMessage = "订单号不存在"
 
 // invoiceGatewayPaidAmount asks the epay gateway what the payer was actually
 // charged for an order (signed pay/query with with_pay_amount=1). Orders the
@@ -155,6 +167,9 @@ func invoiceGatewayPaidAmount(ctx context.Context, order *model.TopUp) (invoiceP
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return invoicePaidAmount{}, fmt.Errorf("gateway reply: %w", err)
+	}
+	if result.Code.String() == "-1" && strings.TrimSpace(result.Msg) == invoiceGatewayOrderNotFoundMessage {
+		return invoicePaidAmount{}, errInvoiceGatewayOrderNotFound
 	}
 	if result.Code.String() != "0" {
 		return invoicePaidAmount{}, fmt.Errorf("gateway code %s: %s", result.Code.String(), result.Msg)
