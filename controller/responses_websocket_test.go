@@ -583,10 +583,14 @@ func TestCutOffStreamWithoutOutputIsNotCharged(t *testing.T) {
 			assert.Contains(t, string(body), tc.wantBody)
 			assert.Equal(t, tc.wantCalls, calls.Load())
 			fixture.closeAndWait(t)
-			// The refund of a failed request runs in the background.
+			// The refund of a failed request runs in the background, first to the
+			// user and then to the token.
+			charged := 1000 * len(tc.quotas)
 			require.Eventually(t, func() bool {
 				var user model.User
-				return model.DB.First(&user, fixture.user.Id).Error == nil && user.Quota == 100000-1000*len(tc.quotas)
+				var token model.Token
+				return model.DB.First(&user, fixture.user.Id).Error == nil && user.Quota == 100000-charged &&
+					model.DB.First(&token, fixture.token.Id).Error == nil && token.RemainQuota == 3000-charged
 			}, 3*time.Second, 10*time.Millisecond)
 			assertResponsesWSAccounting(t, fixture, tc.quotas)
 		})
