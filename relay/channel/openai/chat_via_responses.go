@@ -66,6 +66,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 	accumulator := relayconvert.NewResponsesBufferedAccumulator()
 	var finalResponse *dto.OpenAIResponsesResponse
 	var streamErr *types.NewAPIError
+	var hasOutput bool
 
 	scanner := helper.NewStreamScanner(resp.Body)
 	scanner.Split(bufio.ScanLines)
@@ -93,6 +94,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
 		service.ObserveResponsesOutcome(info, &streamResp)
+		hasOutput = hasOutput || service.ResponsesEventHasOutput(&streamResp)
 		accumulator.ProcessEvent(&streamResp)
 		switch streamResp.Type {
 		case "response.completed", "response.done", "response.incomplete":
@@ -125,6 +127,12 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 	}
 	if finalResponse == nil {
+		if !hasOutput {
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+			if emptyErr := helper.EmptyStreamError(c, info, false); emptyErr != nil {
+				return nil, emptyErr
+			}
+		}
 		finalResponse = &dto.OpenAIResponsesResponse{
 			ID:        helper.GetResponseID(c),
 			CreatedAt: dto.IntValue(time.Now().Unix()),
@@ -191,6 +199,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	// failedUsage the usage it reported, if any.
 	upstreamFailed := false
 	var failedUsage *dto.Usage
+	var hasOutput, streamStarted, upstreamFinished bool
 
 	if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo == nil {
 		info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{LastMessagesType: relaycommon.LastMessageTypeNone}
@@ -294,6 +303,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 
+		hasOutput = hasOutput || service.ResponsesEventHasOutput(&streamResp)
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &streamResp)
 		if err != nil {
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -301,13 +311,18 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 		for _, result := range results {
+			streamStarted = true
 			if !sendStreamResult(result) {
 				stopStream(sr, streamErr)
 				return
 			}
 		}
-		if streamResp.Type == "response.completed" || streamResp.Type == "response.done" {
+		switch streamResp.Type {
+		case "response.completed", "response.done":
+			upstreamFinished = true
 			sr.Done()
+		case "response.incomplete", "response.cancelled", "response.canceled":
+			upstreamFinished = true
 		}
 	})
 
@@ -353,6 +368,11 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 	usage := state.Usage()
 	if usage == nil || usage.TotalTokens == 0 {
+		if !hasOutput && !upstreamFinished {
+			if emptyErr := helper.EmptyStreamError(c, info, streamStarted); emptyErr != nil {
+				return nil, emptyErr
+			}
+		}
 		usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		state.SetUsage(usage)
 	}

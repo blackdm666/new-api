@@ -268,6 +268,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	if apiErr = checkResponsesWSModelAccess(c, modelName); apiErr != nil {
 		return apiErr
 	}
+	if message := middleware.ImageModelResponsesRejection(c, modelName); message != "" {
+		return types.NewErrorWithStatusCode(errors.New(message), types.ErrorCodeImageModelWrongEndpoint, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
 	common.SetContextKey(c, appconstant.ContextKeyOriginalModel, modelName)
 	common.SetContextKey(c, appconstant.ContextKeyRequestStartTime, time.Now())
 	service.GetChannelConstraints(c).AddFilter(appdto.ChannelFilter{Kind: appdto.FilterRequestPath, RequestPath: c.Request.URL.Path})
@@ -391,6 +394,11 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			if incoming.err != nil {
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, incoming.err)
 				state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream connection closed"
+				if accumulator.Empty() {
+					if emptyErr := helper.EmptyStreamError(c, info, true); emptyErr != nil {
+						return emptyErr
+					}
+				}
 				ConsumeResponsesQuota(c, info, accumulator.Finish())
 				return nil
 			}
@@ -507,6 +515,11 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		case <-idle.C:
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
 			state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream response timed out"
+			if accumulator.Empty() {
+				if emptyErr := helper.EmptyStreamError(c, info, true); emptyErr != nil {
+					return emptyErr
+				}
+			}
 			ConsumeResponsesQuota(c, info, accumulator.Finish())
 			return nil
 		case <-s.ctx.Done():

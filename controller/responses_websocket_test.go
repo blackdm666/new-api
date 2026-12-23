@@ -414,6 +414,11 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 		c.Set(common.RequestIdKey, "responses-http-billing")
 		Relay(c, types.RelayFormatOpenAIResponses)
 	})
+	engine.POST("/v1/chat/completions", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
+		defer func() { fixture.httpDone <- struct{}{} }()
+		c.Set(common.RequestIdKey, "chat-http-billing")
+		Relay(c, types.RelayFormatOpenAI)
+	})
 	gateway := httptest.NewServer(engine)
 	fixture.gatewayURL = gateway.URL
 	t.Cleanup(gateway.Close)
@@ -495,6 +500,99 @@ func TestResponsesInterruptedStreamHealth(t *testing.T) {
 			requests, successes := waitPerfCounters(t, 1)
 			assert.Equal(t, int64(1), requests)
 			assert.Zero(t, successes)
+		})
+	}
+}
+
+// A stream the upstream cuts off before any output releases the reservation on
+// every transport, and is retried while nothing reached the client.
+func TestCutOffStreamWithoutOutputIsNotCharged(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	const created = `{"type":"response.created","response":{"id":"partial","status":"in_progress"}}`
+	const role = `{"id":"chatcmpl-1","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`
+	const concurrencyError = `{"error":{"type":"rate_limit_error","message":"Concurrency limit exceeded for account"}}`
+	const reply = `{"id":"chatcmpl-2","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}`
+	for _, tc := range []struct {
+		name, path string
+		attempts   [][]string // frames of each upstream attempt; the last one repeats
+		wantCalls  int64
+		wantStatus int
+		wantBody   string
+		quotas     []int
+	}{
+		{name: "websocket close", wantStatus: http.StatusBadGateway},
+		{name: "websocket timeout", wantStatus: http.StatusGatewayTimeout},
+		{name: "responses after created", path: "/v1/responses", attempts: [][]string{{created}}, wantCalls: 1, wantStatus: http.StatusOK, wantBody: "empty_response"},
+		{name: "chat role chunk only", path: "/v1/chat/completions", attempts: [][]string{{role}}, wantCalls: 2, wantStatus: http.StatusBadGateway, wantBody: "empty_response"},
+		{name: "chat upstream error frame", path: "/v1/chat/completions", attempts: [][]string{{concurrencyError}}, wantCalls: 2, wantStatus: http.StatusBadGateway, wantBody: "Concurrency limit exceeded"},
+		{name: "chat retry succeeds", path: "/v1/chat/completions", attempts: [][]string{{role}, {reply}}, wantCalls: 2, wantStatus: http.StatusOK, wantBody: "hello", quotas: []int{1000}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(ws *websocket.Conn, _ *http.Request) {
+				if _, _, err := ws.ReadMessage(); assert.NoError(t, err) {
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(created)))
+				}
+				if tc.wantStatus == http.StatusGatewayTimeout {
+					_, _, _ = ws.ReadMessage()
+				}
+			})
+			if tc.wantStatus == http.StatusGatewayTimeout {
+				constant.StreamingTimeout = 1
+			}
+			oldRetries := common.RetryTimes
+			common.RetryTimes = 1
+			t.Cleanup(func() { common.RetryTimes = oldRetries })
+			if tc.path == "" {
+				require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hello"}`)))
+				assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+				failed := readResponsesWSTestEvent(t, fixture.client)
+				assert.Equal(t, "error", failed["type"])
+				assert.Equal(t, float64(tc.wantStatus), failed["status"])
+				require.NoError(t, fixture.client.SetReadDeadline(time.Now().Add(5*time.Second)))
+				_, _, err := fixture.client.ReadMessage()
+				var closeErr *websocket.CloseError
+				require.ErrorAs(t, err, &closeErr)
+				assert.Equal(t, websocket.CloseInternalServerErr, closeErr.Code)
+				fixture.closeAndWait(t)
+				assertResponsesWSAccounting(t, fixture, nil)
+				return
+			}
+			var calls atomic.Int64
+			fixture.httpUpstream = func(w http.ResponseWriter, _ *http.Request) {
+				frames := tc.attempts[min(int(calls.Add(1)), len(tc.attempts))-1]
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, frame := range frames {
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", frame)
+				}
+			}
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+tc.path, strings.NewReader(`{"model":"ws-billing","input":"hello","messages":[{"role":"user","content":"hello"}],"stream":true}`))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("cut off SSE request did not finish")
+			}
+			assert.Equal(t, tc.wantStatus, response.StatusCode)
+			assert.Contains(t, string(body), tc.wantBody)
+			assert.Equal(t, tc.wantCalls, calls.Load())
+			fixture.closeAndWait(t)
+			// The refund of a failed request runs in the background, first to the
+			// user and then to the token.
+			charged := 1000 * len(tc.quotas)
+			require.Eventually(t, func() bool {
+				var user model.User
+				var token model.Token
+				return model.DB.First(&user, fixture.user.Id).Error == nil && user.Quota == 100000-charged &&
+					model.DB.First(&token, fixture.token.Id).Error == nil && token.RemainQuota == 3000-charged
+			}, 3*time.Second, 10*time.Millisecond)
+			assertResponsesWSAccounting(t, fixture, tc.quotas)
 		})
 	}
 }
@@ -1204,7 +1302,7 @@ func TestResponsesWebSocketCloseCodes(t *testing.T) {
 		// A normal upstream close still truncates the active response.
 		{name: "upstream closes mid-response", events: []string{created, delta}, upstreamClose: websocket.CloseNormalClosure, code: websocket.CloseInternalServerErr, reason: "upstream connection closed"},
 		{name: "upstream drops mid-response", events: []string{created, delta}, drop: true, code: websocket.CloseInternalServerErr, reason: "upstream connection closed"},
-		{name: "upstream response times out", events: []string{created}, timeout: true, code: websocket.CloseInternalServerErr, reason: "upstream response timed out", upstreamCode: websocket.CloseInternalServerErr},
+		{name: "upstream response times out", events: []string{created, delta}, timeout: true, code: websocket.CloseInternalServerErr, reason: "upstream response timed out", upstreamCode: websocket.CloseInternalServerErr},
 		{name: "client closes", events: []string{completed}, end: func(t *testing.T, fixture *responsesWSBillingTest) {
 			require.NoError(t, fixture.client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second)))
 		}, code: websocket.CloseNormalClosure, upstreamCode: websocket.CloseNormalClosure},
@@ -1452,6 +1550,7 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 		name    string
 		reject  func(*testing.T, *responsesWSBillingTest)
 		status  int
+		code    string
 		sampled bool
 	}{
 		{name: "no eligible channel", status: http.StatusServiceUnavailable, sampled: true, reject: func(t *testing.T, fixture *responsesWSBillingTest) {
@@ -1463,6 +1562,14 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			fixture.token.ModelLimits = "other-model"
 			require.NoError(t, fixture.token.Update())
 		}},
+		{name: "image generation model", status: http.StatusBadRequest, code: "image_model_wrong_endpoint", reject: func(t *testing.T, _ *responsesWSBillingTest) {
+			// Declaring the Responses API does not make an image model usable there.
+			require.NoError(t, model.DB.AutoMigrate(&model.Model{}, &model.Vendor{}))
+			metadata := &model.Model{ModelName: "ws-billing", NameRule: model.NameRuleExact, Status: 1, Endpoints: `["image-generation","openai-response"]`}
+			require.NoError(t, model.DB.Create(metadata).Error)
+			model.InvalidatePricingCache()
+			t.Cleanup(model.InvalidatePricingCache)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {
@@ -1473,6 +1580,9 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			rejected := readResponsesWSTestEvent(t, fixture.client)
 			assert.Equal(t, "error", rejected["type"])
 			assert.Equal(t, float64(tc.status), rejected["status"])
+			if tc.code != "" {
+				assert.Equal(t, tc.code, rejected["error"].(map[string]any)["code"])
+			}
 			fixture.closeAndWait(t)
 			assertResponsesWSAccounting(t, fixture, nil)
 			if !tc.sampled {

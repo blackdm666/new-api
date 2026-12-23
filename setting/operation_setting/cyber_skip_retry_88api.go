@@ -1,6 +1,10 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/relaykit/types"
+import (
+	"slices"
+
+	"github.com/QuantumNous/new-api/relaykit/types"
+)
 
 // Upstream content-policy refusals are never retried. A retry can carry the
 // same flagged conversation to another channel (the other sub2api key, or a
@@ -14,6 +18,16 @@ var cyberSkipRetryCodes = []types.ErrorCode{
 	"cyber_session_identity_invalid",
 	"conversation_cyber_locked", // codex2api conversation lock
 	"request_policy_violation",  // codex2api prompt filter
+}
+
+// IsUpstreamSafetyCode reports whether an upstream error code or type refuses
+// the request for its content, so the failure is not the channel's fault.
+func IsUpstreamSafetyCode(code types.ErrorCode) bool {
+	switch code {
+	case "content_filter", "content_policy_violation", "safety", types.ErrorCodeSensitiveWordsDetected, types.ErrorCodePromptBlocked:
+		return true
+	}
+	return slices.Contains(cyberSkipRetryCodes, code)
 }
 
 func init() {

@@ -40,6 +40,7 @@ func xAIStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var responseTextBuilder strings.Builder
 	var toolCount int
 	var containStreamUsage bool
+	var hasOutput, streamStarted, upstreamFinished bool
 
 	helper.SetEventStreamHeaders(c)
 
@@ -61,14 +62,28 @@ func xAIStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			usage.CompletionTokenDetails = xAIResp.Usage.CompletionTokenDetails
 		}
 
+		hasOutput = hasOutput || openai.HasOpenAIStreamOutput(data)
+		for _, choice := range xAIResp.Choices {
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				upstreamFinished = true
+			}
+		}
+
 		openaiResponse := streamResponseXAI2OpenAI(xAIResp, usage)
 		_ = openai.ProcessStreamResponse(*openaiResponse, &responseTextBuilder, &toolCount)
 		if err := helper.ObjectData(c, openaiResponse); err != nil {
 			common.SysLog(err.Error())
 			sr.Error(err)
 		}
+		streamStarted = true
 	})
 
+	if !containStreamUsage && !hasOutput && !upstreamFinished {
+		if emptyErr := helper.EmptyStreamError(c, info, streamStarted); emptyErr != nil {
+			service.CloseResponseBodyGracefully(resp)
+			return nil, emptyErr
+		}
+	}
 	if !containStreamUsage {
 		usage = service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		usage.CompletionTokens += toolCount * 7

@@ -246,6 +246,8 @@ distributor.model_not_in_group: "トークングループ「{{.Group}}」では�
 distributor.model_not_in_group_suggest: "トークングループ「{{.Group}}」ではモデル「{{.Model}}」を利用できません。コンソールの「APIキー」ページでこのトークンを編集し、このモデルを含むグループに変更してください：{{.Groups}}。"
 distributor.video_model_wrong_endpoint: "{{.Model}} は動画生成モデルのため、チャット・Responses・Messages・画像生成 API では呼び出せません。POST /v1/videos で動画タスクを送信し、GET /v1/videos/{task_id} で結果を取得してください。説明：https://88api.ai/en/docs/api/video/video-api-standard/"
 distributor.image_model_wrong_endpoint: "{{.Model}} は画像生成モデルのため、{{.Path}} には対応していません。次のエンドポイントを使用してください：{{.Endpoints}}"
+distributor.image_model_responses: "{{.Model}} は画像生成モデルのため、Codex などのクライアントでチャットモデルとして使用できません。Responses API では画像を生成できず、このリクエストは課金されていません。88API 画像生成プラグインまたは Web ワークスペースを使うか、次のエンドポイントを呼び出してください：{{.Endpoints}}"
+relay.empty_stream: "アップストリームが内容を返さずにストリームを終了しました。このリクエストは課金されていません。再試行してください"
 distributor.images_endpoint_not_supported: "{{.Model}} は OpenAI 画像エンドポイント {{.Path}} に対応していません。次のエンドポイントを使用してください：{{.Endpoints}}"
 quota.user_insufficient: "残高不足：現在の残高は {{.Remaining}} です。チャージしてから再度お試しください。"
 quota.pre_consume_insufficient: "残高不足：現在の残高は {{.Remaining}} で、今回のリクエストには {{.Required}} の確保が必要です（リクエストのパラメーターからの見積もりです。完了後は実際の使用量で精算し、差額は返金または追加請求されます）。チャージしてから再度お試しください。"

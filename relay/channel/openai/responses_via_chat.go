@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -82,6 +83,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	// upstreamFailure is the upstream or conversion failure the client was
 	// told about with response.failed.
 	var upstreamFailure *types.NewAPIError
+	var hasOutput, streamStarted, upstreamFinished bool
 
 	sendEvent := func(event relayconvert.ChatToResponsesStreamEvent) bool {
 		data, err := common.Marshal(event.Payload)
@@ -100,6 +102,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 			return false
 		}
+		streamStarted = true
 		return true
 	}
 	failResponsesStream := func(err error) bool {
@@ -156,6 +159,12 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 
 		info.ObserveResponseModel(chunk.Model)
+		hasOutput = hasOutput || HasOpenAIStreamOutput(data)
+		for _, choice := range chunk.Choices {
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				upstreamFinished = true
+			}
+		}
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &chunk)
 		if err != nil {
 			if failResponsesStream(err) {
@@ -179,7 +188,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 				return
 			}
 		}
-	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
+	}, helper.WithFirstResponsePredicate(HasOpenAIStreamOutput))
 
 	if streamErr != nil {
 		return nil, streamErr
@@ -191,6 +200,15 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		// The stream failed before any output reached the client, which
 		// already received response.failed: the request is not charged.
 		return nil, upstreamFailure
+	}
+	if noUpstreamUsage && !hasOutput && !upstreamFinished {
+		if emptyErr := helper.EmptyStreamError(c, info, streamStarted); emptyErr != nil {
+			if streamStarted && failResponsesStream(emptyErr) {
+				info.StreamStatus.MarkFailed(string(emptyErr.GetErrorCode()), "", emptyErr.StatusCode)
+				common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+			}
+			return nil, emptyErr
+		}
 	}
 	if noUpstreamUsage {
 		usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())

@@ -121,8 +121,21 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
+	var hasOutput bool
+	var upstreamErr *types.NewAPIError
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if !hasOutput {
+			hasOutput = HasOpenAIStreamOutput(data)
+		}
+		if !hasOutput {
+			// Nothing was delivered yet, so an upstream error frame fails the
+			// request like an HTTP error instead of being billed as a reply.
+			if upstreamErr = openAIStreamFailure(info, data); upstreamErr != nil {
+				sr.Stop(upstreamErr)
+				return
+			}
+		}
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
@@ -141,9 +154,15 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				sr.Error(err)
 			}
 		}
-	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
+	}, helper.WithFirstResponsePredicate(HasOpenAIStreamOutput))
 
 	info.StreamStatus.RequireTerminal()
+	if upstreamErr != nil {
+		if info.SendResponseCount > 0 {
+			types.ErrOptionWithSkipRetry()(upstreamErr)
+		}
+		return nil, upstreamErr
+	}
 
 	// 处理最后的响应
 	shouldSendLastResp := true
@@ -172,6 +191,12 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 					usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens,
 					usage.InputTokens, usage.OutputTokens)
 			}
+		}
+	}
+
+	if !hasOutput && !containStreamUsage {
+		if emptyErr := helper.EmptyStreamError(c, info, info.SendResponseCount > 0); emptyErr != nil {
+			return nil, emptyErr
 		}
 	}
 

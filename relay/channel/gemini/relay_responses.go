@@ -107,6 +107,7 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 			}
 			return false
 		}
+		info.SendResponseCount++
 		return true
 	}
 	failResponsesStream := func(err error) bool {
@@ -152,6 +153,16 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 		hostedBridge.Observe(geminiResponse)
 		return sendChunk(geminiResponse)
 	})
+	if streamAPIError != nil && streamAPIError.GetErrorCode() == types.ErrorCodeEmptyResponse {
+		// Without the requested output nothing is charged. Before the first
+		// event the error is retryable; afterwards the client gets
+		// response.failed and the error only releases the charge.
+		if info.SendResponseCount > 0 && failResponsesStream(streamAPIError) {
+			info.StreamStatus.MarkFailed(string(streamAPIError.GetErrorCode()), "", streamAPIError.StatusCode)
+			common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+		}
+		return usage, streamAPIError
+	}
 	if streamAPIError != nil {
 		if failResponsesStream(streamAPIError) && streamErr == nil {
 			return usage, nil
