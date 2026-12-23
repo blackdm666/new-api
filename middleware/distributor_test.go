@@ -490,6 +490,8 @@ func TestDistributeRejectsEndpointsOutsideDeclaredImageEndpoints(t *testing.T) {
 	for _, metadata := range []model.Model{
 		{ModelName: "guard-image-chat", Endpoints: `{"image-generation":{"path":"/v1/images/generations","method":"POST"},"openai":{"path":"/v1/chat/completions","method":"POST"}}`},
 		{ModelName: "guard-image-only", Endpoints: `["image-generation"]`},
+		{ModelName: "guard-image-responses", Endpoints: `["image-generation","openai-response"]`},
+		{ModelName: "guard-text-responses", Endpoints: `["openai","openai-response"]`},
 		{ModelName: "guard-gemini-image", Endpoints: `["gemini","openai"]`},
 		{ModelName: "guard-text", Endpoints: `["openai"]`},
 		{ModelName: "guard-undeclared"},
@@ -516,14 +518,19 @@ func TestDistributeRejectsEndpointsOutsideDeclaredImageEndpoints(t *testing.T) {
 
 	const imageModelCode, imagesEndpointCode = "image_model_wrong_endpoint", "images_endpoint_not_supported"
 	for _, tc := range []struct {
-		name, path, model, language, pluginEndpoint string
-		code                                        string
-		message                                     string
+		name, path, model, language, pluginEndpoint, tools string
+		code                                               string
+		message                                            string
 	}{
 		{name: "responses on chat-capable image model", code: imageModelCode, path: "/v1/responses", model: "guard-image-chat", language: "zh-CN",
-			message: "guard-image-chat 是生图模型，不支持 /v1/responses 接口。请改用：POST /v1/images/generations, POST /v1/images/edits, POST /v1/chat/completions"},
+			message: "guard-image-chat 是生图模型，不能在 Codex 等客户端里当对话模型用，Responses 接口出不了图，本次请求没有扣费。生图请用 88API 生图插件或网页工作台；自己写代码请改用：POST /v1/images/generations, POST /v1/images/edits, POST /v1/chat/completions"},
+		{name: "responses declared on image model", code: imageModelCode, path: "/v1/responses", model: "guard-image-responses", language: "zh-CN",
+			message: "guard-image-responses 是生图模型，不能在 Codex 等客户端里当对话模型用，Responses 接口出不了图，本次请求没有扣费。生图请用 88API 生图插件或网页工作台；自己写代码请改用：POST /v1/images/generations, POST /v1/images/edits"},
+		{name: "responses compact on image model", code: imageModelCode, path: "/v1/responses/compact", model: "guard-image-responses", language: "en"},
+		{name: "messages on image model declared for responses", code: imageModelCode, path: "/v1/messages", model: "guard-image-responses", language: "en",
+			message: "guard-image-responses is an image generation model and does not support /v1/messages. Use one of: POST /v1/images/generations, POST /v1/images/edits"},
 		{name: "playground responses", code: imageModelCode, path: "/pg/responses", model: "guard-image-chat", language: "en",
-			message: "guard-image-chat is an image generation model and does not support /v1/responses. Use one of: POST /v1/images/generations, POST /v1/images/edits, POST /v1/chat/completions"},
+			message: "guard-image-chat is an image generation model and cannot be used as the chat model in clients such as Codex. The Responses API does not return images for it, and this request was not charged. Generate images with the 88API image plugin or the web workspace, or call: POST /v1/images/generations, POST /v1/images/edits, POST /v1/chat/completions"},
 		{name: "messages", code: imageModelCode, path: "/v1/messages", model: "guard-image-only", language: "en",
 			message: "guard-image-only is an image generation model and does not support /v1/messages. Use one of: POST /v1/images/generations, POST /v1/images/edits"},
 		{name: "chat on images-only model", code: imageModelCode, path: "/v1/chat/completions", model: "guard-image-only", language: "en"},
@@ -537,12 +544,13 @@ func TestDistributeRejectsEndpointsOutsideDeclaredImageEndpoints(t *testing.T) {
 		{name: "image edits endpoint", path: "/v1/images/edits", model: "guard-image-chat", language: "en"},
 		{name: "gemini image model on gemini native", path: "/v1beta/models/guard-gemini-image:generateContent", model: "guard-gemini-image", language: "en"},
 		{name: "images endpoint served by a plugin", path: "/v1/images/generations", model: "guard-gemini-image", language: "en", pluginEndpoint: "1"},
+		{name: "chat model with the image tool on responses", path: "/v1/responses", model: "guard-text-responses", language: "en", tools: `,"tools":[{"type":"image_generation"}]`},
 		{name: "text model declared on chat only", path: "/v1/responses", model: "guard-text", language: "en"},
 		{name: "responses without declared endpoints", path: "/v1/responses", model: "guard-undeclared", language: "en"},
 		{name: "images without declared endpoints", path: "/v1/images/generations", model: "guard-undeclared", language: "en"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"model":"`+tc.model+`","prompt":"cat"}`))
+			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"model":"`+tc.model+`","prompt":"cat"`+tc.tools+`}`))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Accept-Language", tc.language)
 			if tc.pluginEndpoint != "" {

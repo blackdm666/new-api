@@ -57,6 +57,7 @@ const (
 	MsgDistributorModelNotInGroupSuggest       = "distributor.model_not_in_group_suggest"
 	MsgDistributorVideoModelWrongEndpoint      = "distributor.video_model_wrong_endpoint"
 	MsgDistributorImageModelWrongEndpoint      = "distributor.image_model_wrong_endpoint"
+	MsgDistributorImageModelResponses          = "distributor.image_model_responses"
 	MsgDistributorImagesEndpointNotSupported   = "distributor.images_endpoint_not_supported"
 
 	MsgQuotaUserInsufficient             = "quota.user_insufficient"
@@ -70,6 +71,7 @@ const (
 	MsgRelayGroupUpstreamSaturated       = "relay.group_upstream_saturated"
 	MsgRelayRetryGetChannelFailed        = "relay.retry_get_channel_failed"
 	MsgRelayRetryNoAvailableChannel      = "relay.retry_no_available_channel"
+	MsgRelayEmptyStream                  = "relay.empty_stream"
 	MsgRelayAccessTokenUnsupported       = "relay.access_token_unsupported"
 )
 

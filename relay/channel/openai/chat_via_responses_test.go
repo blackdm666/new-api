@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
@@ -382,5 +383,62 @@ func requireOrderedSubstrings(t *testing.T, s string, parts ...string) {
 		idx := strings.Index(s[offset:], part)
 		require.NotEqualf(t, -1, idx, "missing %q after byte offset %d", part, offset)
 		offset += idx + len(part)
+	}
+}
+
+// The converted streams follow the same rule as the native ones: cut off by
+// the upstream without output or usage means no charge.
+func TestConvertedStreamsCutOffWithoutOutput(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const created = `data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-test","created_at":1710000000}}`
+	const role = `data: {"id":"chatcmpl_1","model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`
+	type streamHandler func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
+	for _, tc := range []struct {
+		name      string
+		handler   streamHandler
+		body      string
+		wantErr   bool
+		skipRetry bool
+	}{
+		{name: "responses native without events", handler: OaiResponsesStreamHandler, wantErr: true},
+		{name: "responses native after created", handler: OaiResponsesStreamHandler, body: created, wantErr: true, skipRetry: true},
+		{name: "responses native empty reasoning placeholder", handler: OaiResponsesStreamHandler, body: created + "\n" + `data: {"type":"response.output_item.added","item":{"type":"reasoning","id":"rs_1"}}`, wantErr: true, skipRetry: true},
+		{name: "responses native with reasoning", handler: OaiResponsesStreamHandler, body: created + "\n" + `data: {"type":"response.reasoning_summary_text.delta","delta":"Think"}`},
+		{name: "responses native with tool call", handler: OaiResponsesStreamHandler, body: created + "\n" + `data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup"}}`},
+		{name: "responses native completed empty", handler: OaiResponsesStreamHandler, body: created + "\n" + `data: {"type":"response.completed","response":{"id":"resp_1","status":"completed"}}`},
+		{name: "responses to chat without events", handler: OaiResponsesToChatStreamHandler, wantErr: true},
+		{name: "responses to chat with output", handler: OaiResponsesToChatStreamHandler, body: created + "\n" + `data: {"type":"response.output_text.delta","delta":"hello"}`},
+		{name: "responses to chat completed empty", handler: OaiResponsesToChatStreamHandler, body: created + "\n" + `data: {"type":"response.completed","response":{"id":"resp_1","status":"completed"}}`},
+		{name: "responses to buffered chat after created", handler: OaiResponsesToChatBufferedStreamHandler, body: created, wantErr: true},
+		{name: "responses to buffered chat with output", handler: OaiResponsesToChatBufferedStreamHandler, body: created + "\n" + `data: {"type":"response.output_text.delta","delta":"hello"}`},
+		{name: "chat to responses without chunks", handler: OaiChatToResponsesStreamHandler, wantErr: true},
+		{name: "chat to responses after role chunk", handler: OaiChatToResponsesStreamHandler, body: role, wantErr: true, skipRetry: true},
+		{name: "chat to responses with output", handler: OaiChatToResponsesStreamHandler, body: role + "\n" + `data: {"choices":[{"index":0,"delta":{"content":"hello"}}]}`},
+		{name: "chat to responses content filter", handler: OaiChatToResponsesStreamHandler, body: role + "\n" + `data: {"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder, resp, info := newResponsesChatTestContext(t, tc.body+"\n", true)
+			info.SetEstimatePromptTokens(50)
+
+			usage, apiErr := tc.handler(c, info, resp)
+			if !tc.wantErr {
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
+				assert.Equal(t, 50, usage.PromptTokens)
+				return
+			}
+			require.NotNil(t, apiErr)
+			assert.Nil(t, usage)
+			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+			assert.Equal(t, types.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
+			assert.Equal(t, tc.skipRetry, types.IsSkipRetryError(apiErr))
+			if !tc.skipRetry {
+				assert.Empty(t, recorder.Body.String(), "nothing may reach the client before a retry")
+			}
+		})
 	}
 }

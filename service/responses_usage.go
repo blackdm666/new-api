@@ -23,6 +23,8 @@ type ResponsesUsageAccumulator struct {
 	imageCommitted bool
 	started        bool
 	finished       bool
+	hasOutput      bool
+	hasUsage       bool
 }
 
 func NewResponsesUsageAccumulator(info *relaycommon.RelayInfo) *ResponsesUsageAccumulator {
@@ -39,6 +41,8 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse, 
 		a.info.ObserveResponseModel(event.Response.Model)
 	}
 	a.started = true
+	a.hasOutput = a.hasOutput || ResponsesEventHasOutput(event)
+	a.hasUsage = a.hasUsage || event.Response != nil && event.Response.Usage != nil
 	ObserveResponsesOutcome(a.info, event)
 	switch event.Type {
 	case "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
@@ -83,6 +87,30 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse, 
 			}
 		}
 	}
+}
+
+// Empty reports whether the stream carried neither output nor upstream usage.
+func (a *ResponsesUsageAccumulator) Empty() bool {
+	return !a.hasOutput && !a.hasUsage
+}
+
+// ResponsesEventHasOutput reports whether one Responses stream event carries
+// generated output. Text and reasoning items start as empty placeholders; tool
+// calls carry their identity on the item itself, before the first argument.
+func ResponsesEventHasOutput(event *dto.ResponsesStreamResponse) bool {
+	switch event.Type {
+	case dto.ResponsesOutputTypeItemDone:
+		return true
+	case dto.ResponsesOutputTypeItemAdded:
+		return event.Item != nil && event.Item.Type != "message" && event.Item.Type != "reasoning"
+	}
+	// Some upstreams send only the finished text or arguments, without deltas.
+	for _, finished := range []*string{event.Text, event.Arguments, event.Input} {
+		if finished != nil && *finished != "" {
+			return true
+		}
+	}
+	return event.Delta != "" || event.Response != nil && len(event.Response.Output) > 0
 }
 
 func (a *ResponsesUsageAccumulator) Finish() *dto.Usage {

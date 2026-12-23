@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -131,7 +133,7 @@ func TestHasOpenAIStreamOutput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, hasOpenAIStreamOutput(tt.data))
+			assert.Equal(t, tt.want, HasOpenAIStreamOutput(tt.data))
 		})
 	}
 }
@@ -200,4 +202,82 @@ func TestOaiStreamHandler_ZeroOutputDoesNotSetFirstResponseTime(t *testing.T) {
 	require.NotNil(t, usage)
 	assert.Equal(t, 0, usage.CompletionTokens)
 	assert.False(t, info.HasSendResponse())
+}
+
+// A stream the upstream cut off before any output and without usage fails
+// without charge; everything that delivered output, reported usage, finished,
+// or was stopped by the client or a safety refusal settles as before.
+func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const role = `{"id":"chatcmpl-1","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`
+	concurrencyError := `{"error":{"type":"rate_limit_error","message":"Concurrency limit exceeded for account"}}`
+	for _, tc := range []struct {
+		name       string
+		frames     []string
+		format     types.RelayFormat
+		clientGone bool
+		wantStatus int // 0 settles normally
+		wantCode   types.ErrorCode
+		skipRetry  bool
+	}{
+		{name: "nothing at all", wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
+		{name: "done without output", frames: []string{role, "[DONE]"}, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
+		{name: "role chunk then eof", frames: []string{role}, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
+		{name: "claude client", frames: []string{role}, format: types.RelayFormatClaude, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
+		{name: "chunk already sent", frames: []string{role, role}, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse, skipRetry: true},
+		{name: "upstream error frame", frames: []string{role, concurrencyError, role}, wantStatus: http.StatusBadGateway, wantCode: "unknown_error"},
+		{name: "invalid request error frame", frames: []string{`{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too long"}}`}, wantStatus: http.StatusBadRequest, wantCode: "context_length_exceeded"},
+		{name: "safety error frame", frames: []string{`{"error":{"type":"invalid_request_error","code":"content_policy_violation","message":"blocked"}}`}},
+		{name: "content filter", frames: []string{`{"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`}},
+		{name: "finished empty reply", frames: []string{role, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`}},
+		{name: "reasoning only", frames: []string{role, `{"choices":[{"index":0,"delta":{"reasoning_content":"Think"}}]}`}},
+		{name: "tool call only", frames: []string{role, `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":""}}]}}]}`}},
+		{name: "error after output", frames: []string{`{"choices":[{"index":0,"delta":{"content":"Hello"}}]}`, concurrencyError}},
+		{name: "usage without output", frames: []string{role, `{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":0,"total_tokens":50}}`}},
+		{name: "client gone", frames: []string{role}, clientGone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+			if tc.clientGone {
+				cancel()
+			}
+			info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "gpt-4o", Stream: new(true)}, nil)
+			require.NoError(t, err)
+			info.ChannelMeta = &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}
+			info.DisablePing = true
+			info.SetEstimatePromptTokens(50)
+			if tc.format != "" {
+				info.RelayFormat = tc.format
+				info.EnsureClaudeConvertInfo()
+			}
+			var body strings.Builder
+			for _, frame := range tc.frames {
+				body.WriteString("data: " + frame + "\n\n")
+			}
+
+			usage, apiErr := OaiStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body.String()))})
+			if tc.wantStatus == 0 {
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
+				assert.Equal(t, 50, usage.PromptTokens)
+				return
+			}
+			require.NotNil(t, apiErr)
+			assert.Nil(t, usage)
+			assert.Equal(t, tc.wantStatus, apiErr.StatusCode)
+			assert.Equal(t, tc.wantCode, apiErr.GetErrorCode())
+			assert.Equal(t, tc.skipRetry, types.IsSkipRetryError(apiErr))
+			if !tc.skipRetry {
+				assert.Empty(t, recorder.Body.String(), "nothing may reach the client before a retry")
+			}
+		})
+	}
 }

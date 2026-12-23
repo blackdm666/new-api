@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/samber/lo"
 
@@ -50,10 +52,10 @@ func hasNonEmptyJSONValue(raw json.RawMessage) bool {
 	return true
 }
 
-// hasOpenAIStreamOutput reports whether an OpenAI Chat Completions or
+// HasOpenAIStreamOutput reports whether an OpenAI Chat Completions or
 // Completions SSE data payload carries generated output rather than role-only,
 // empty-content, keepalive, or usage-only metadata.
-func hasOpenAIStreamOutput(data string) bool {
+func HasOpenAIStreamOutput(data string) bool {
 	var chunk openAIStreamOutputProbe
 	if err := common.UnmarshalJsonStr(data, &chunk); err != nil {
 		return false
@@ -74,6 +76,37 @@ func hasOpenAIStreamOutput(data string) bool {
 		}
 	}
 	return false
+}
+
+// openAIStreamFailure returns the error an upstream reported in a stream frame
+// before any output, or nil when data is not such a frame. A frame that also
+// reports usage settles normally, and so does a safety refusal, which is
+// marked as a business rejection.
+func openAIStreamFailure(info *relaycommon.RelayInfo, data string) *types.NewAPIError {
+	if !strings.Contains(data, `"error"`) {
+		return nil
+	}
+	var frame struct {
+		Error any        `json:"error"`
+		Usage *dto.Usage `json:"usage"`
+	}
+	if err := common.UnmarshalJsonStr(data, &frame); err != nil || service.ValidUsage(frame.Usage) {
+		return nil
+	}
+	upstreamErr := dto.GetOpenAIError(frame.Error)
+	if upstreamErr == nil || upstreamErr.Message == "" {
+		return nil
+	}
+	apiErr := types.WithOpenAIError(*upstreamErr, http.StatusBadGateway)
+	if operation_setting.IsUpstreamSafetyCode(apiErr.GetErrorCode()) || operation_setting.IsUpstreamSafetyCode(types.ErrorCode(upstreamErr.Type)) ||
+		service.HasCSAMViolationMarker(apiErr) {
+		info.PerformanceBusinessRejection = true
+		return nil
+	}
+	if upstreamErr.Type == "invalid_request_error" {
+		apiErr.StatusCode = http.StatusBadRequest
+	}
+	return apiErr
 }
 
 // 辅助函数

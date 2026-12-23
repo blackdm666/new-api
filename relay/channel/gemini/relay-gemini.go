@@ -100,6 +100,20 @@ func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
 	return text.String()
 }
 
+// geminiResponseHasOutput reports whether a response carries generated output.
+// A part with only a thought signature is not output.
+func geminiResponseHasOutput(response *dto.GeminiChatResponse) bool {
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			if part.Text != "" || part.InlineData != nil || part.FileData != nil || part.FunctionCall != nil ||
+				part.ExecutableCode != nil || part.CodeExecutionResult != nil || part.ToolCall != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // geminiGroundingCounter accumulates Google Search grounding across one
 // upstream response (every stream frame and candidate). Gemini 3 bills each
 // unique non-empty search query ("we ignore the empty web search queries when
@@ -393,6 +407,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var accumulatedUsageMetadata *dto.GeminiUsageMetadata
 	var grounding geminiGroundingCounter
 	var blocked bool
+	var hasOutput bool
 	responseText := strings.Builder{}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
@@ -431,6 +446,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		inlineOutput.observe(&geminiResponse)
 		billableImageCount += geminiResponseBillableImageCount(&geminiResponse)
 		blocked = blocked || geminiResponseBlocked(&geminiResponse)
+		hasOutput = hasOutput || geminiResponseHasOutput(&geminiResponse)
 		responseText.WriteString(geminiResponseUsageText(&geminiResponse))
 
 		// 更新使用量统计
@@ -474,6 +490,11 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if billableImageCount == 0 && !blocked && geminiRequestExpectsImage(info) &&
 		info.StreamStatus.IsNormalEnd() && !isGeminiDownstreamStop(c, info) {
 		return usage, geminiNoImageError(c, info, info.SendResponseCount > 0)
+	}
+	if !hasOutput && !hasBillableUsageMetadata && !blocked {
+		if emptyErr := helper.EmptyStreamError(c, info, info.SendResponseCount > 0); emptyErr != nil {
+			return usage, emptyErr
+		}
 	}
 	if info.StreamStatus != nil && !info.StreamStatus.IsNormalEnd() {
 		logger.LogWarn(c, common.LogText("Gemini stream ended unexpectedly: %s", info.StreamStatus.Summary()))

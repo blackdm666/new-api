@@ -84,13 +84,20 @@ func Distribute() func(c *gin.Context) {
 		// Model metadata decides the image endpoints, since upstreams of the
 		// same channel type differ there and an undeclared one fails on every
 		// retry: an image model declared on the Images API answers only the
-		// text endpoints declared with it, and a model whose declaration leaves
+		// text endpoints declared with it, never the Responses API (see
+		// ImageModelResponsesRejection), and a model whose declaration leaves
 		// out the Images API (Gemini image models) has no image endpoint.
 		if declared := model.ModelDeclaredEndpoints(modelRequest.Model); declared != nil && !pluginEndpoint && c.Request.Method == http.MethodPost {
 			imageModel := slices.Contains(declared, string(constant.EndpointTypeImageGeneration))
 			textEndpoint, isTextPath := relayconstant.TextEndpointType(c.Request.URL.Path)
 			relayMode := relayconstant.Path2RelayMode(c.Request.URL.Path)
 			isImagesPath := relayMode == relayconstant.RelayModeImagesGenerations || relayMode == relayconstant.RelayModeImagesEdits
+			if textEndpoint == constant.EndpointTypeOpenAIResponse || textEndpoint == constant.EndpointTypeOpenAIResponseCompact {
+				if message := ImageModelResponsesRejection(c, modelRequest.Model); message != "" {
+					abortWithOpenAiMessage(c, http.StatusBadRequest, message, types.ErrorCodeImageModelWrongEndpoint)
+					return
+				}
+			}
 			if imageModel && isTextPath && !slices.Contains(declared, string(textEndpoint)) {
 				abortWithDeclaredEndpoints(c, i18n.MsgDistributorImageModelWrongEndpoint, types.ErrorCodeImageModelWrongEndpoint, modelRequest.Model, declared)
 				return
@@ -413,13 +420,42 @@ func getJSONStringValue(result gjson.Result, field string) (string, error) {
 	return result.String(), nil
 }
 
+// ImageModelResponsesRejection returns the message that refuses an image
+// generation model on the Responses API, or "" for every other model. A
+// declaration cannot allow it: agent clients such as Codex pick an image model
+// as their chat model, and the upstream then closes the stream without an image
+// while the request still costs one. Chat models that call the image_generation
+// tool send their own name and are not affected. The Responses WebSocket relay
+// shares this rule.
+func ImageModelResponsesRejection(c *gin.Context, modelName string) string {
+	declared := model.ModelDeclaredEndpoints(modelName)
+	if !slices.Contains(declared, string(constant.EndpointTypeImageGeneration)) {
+		return ""
+	}
+	return i18n.T(c, i18n.MsgDistributorImageModelResponses, map[string]any{
+		"Model":     modelName,
+		"Endpoints": declaredEndpointPaths(modelName, declared),
+	})
+}
+
 // abortWithDeclaredEndpoints answers 400 for an endpoint the model metadata
 // does not declare, listing the declared endpoints the client can use instead.
 func abortWithDeclaredEndpoints(c *gin.Context, messageKey string, code types.ErrorCode, modelName string, declared []string) {
+	abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, messageKey, map[string]any{
+		"Model":     modelName,
+		"Path":      relayconstant.CanonicalRelayRequestPath(c.Request.URL.Path),
+		"Endpoints": declaredEndpointPaths(modelName, declared),
+	}), code)
+}
+
+// declaredEndpointPaths lists the declared endpoints a client can call, without
+// the Responses API for image models, which never answer there.
+func declaredEndpointPaths(modelName string, declared []string) string {
+	imageModel := slices.Contains(declared, string(constant.EndpointTypeImageGeneration))
 	endpoints := make([]string, 0, len(declared)+1)
 	for _, endpointType := range []constant.EndpointType{constant.EndpointTypeImageGeneration, constant.EndpointTypeOpenAI,
 		constant.EndpointTypeOpenAIResponse, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini, constant.EndpointTypeOpenAIVideo} {
-		if !slices.Contains(declared, string(endpointType)) {
+		if !slices.Contains(declared, string(endpointType)) || imageModel && endpointType == constant.EndpointTypeOpenAIResponse {
 			continue
 		}
 		switch endpointType {
@@ -433,11 +469,7 @@ func abortWithDeclaredEndpoints(c *gin.Context, messageKey string, code types.Er
 			}
 		}
 	}
-	abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, messageKey, map[string]any{
-		"Model":     modelName,
-		"Path":      relayconstant.CanonicalRelayRequestPath(c.Request.URL.Path),
-		"Endpoints": strings.Join(endpoints, ", "),
-	}), code)
+	return strings.Join(endpoints, ", ")
 }
 
 func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -1247,6 +1248,77 @@ func TestGeminiImageResponsesInlineFileDataAndRequireAnImage(t *testing.T) {
 			assert.NotContains(t, delivered, "fileData")
 			assert.Contains(t, delivered, `"inlineData":{"mimeType":"image/png","data":"`+inlinedPayload+`"}`)
 			assert.Equal(t, new(1), info.BillingImageCount)
+		})
+	}
+}
+
+// 88API: a Gemini stream the upstream cut off without output or usage is not
+// charged, and neither is an image request without an image on the Responses
+// API, whose handler used to turn that failure into a billed response.failed.
+func TestGeminiStreamCutOffWithoutOutput(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 300
+	t.Cleanup(func() { constant.StreamingTimeout = oldStreamingTimeout })
+
+	const empty = `{"candidates":[{"content":{"role":"model","parts":[]}}]}`
+	type streamHandler func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
+	for _, tc := range []struct {
+		name      string
+		handler   streamHandler
+		format    types.RelayFormat
+		model     string
+		frames    []string
+		wantErr   bool
+		skipRetry bool
+	}{
+		{name: "chat without frames", handler: GeminiChatStreamHandler, format: types.RelayFormatOpenAI, wantErr: true},
+		{name: "chat with an empty candidate", handler: GeminiChatStreamHandler, format: types.RelayFormatOpenAI, frames: []string{empty}, wantErr: true},
+		{name: "native with an empty candidate", handler: GeminiTextGenerationStreamHandler, format: types.RelayFormatGemini, frames: []string{empty}, wantErr: true, skipRetry: true},
+		{name: "responses without frames", handler: GeminiResponsesStreamHandler, format: types.RelayFormatOpenAIResponses, wantErr: true},
+		{name: "responses image model answering text", handler: GeminiResponsesStreamHandler, format: types.RelayFormatOpenAIResponses, model: "gemini-nano-banana-3",
+			frames: []string{`{"candidates":[{"content":{"role":"model","parts":[{"text":"here is your picture"}]},"finishReason":"STOP"}]}`}, wantErr: true, skipRetry: true},
+		{name: "chat with a thought", handler: GeminiChatStreamHandler, format: types.RelayFormatOpenAI, frames: []string{`{"candidates":[{"content":{"role":"model","parts":[{"text":"Think","thought":true}]}}]}`}},
+		{name: "chat with a tool call", handler: GeminiChatStreamHandler, format: types.RelayFormatOpenAI, frames: []string{`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{}}}]}}]}`}},
+		{name: "chat with usage", handler: GeminiChatStreamHandler, format: types.RelayFormatOpenAI, frames: []string{`{"candidates":[],"usageMetadata":{"promptTokenCount":50,"totalTokenCount":50}}`}},
+		{name: "chat blocked prompt", handler: GeminiChatStreamHandler, format: types.RelayFormatOpenAI, frames: []string{`{"promptFeedback":{"blockReason":"SAFETY"}}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			model := tc.model
+			if model == "" {
+				model = "gemini-3.7-flash"
+			}
+			info := &relaycommon.RelayInfo{
+				OriginModelName: model,
+				RelayFormat:     tc.format,
+				IsStream:        true,
+				DisablePing:     true,
+				ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: model},
+			}
+			info.SetEstimatePromptTokens(50)
+			var body strings.Builder
+			for _, frame := range tc.frames {
+				body.WriteString("data: " + frame + "\n\n")
+			}
+
+			usage, apiErr := tc.handler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body.String()))})
+			if !tc.wantErr {
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
+				assert.Equal(t, 50, usage.PromptTokens)
+				return
+			}
+			require.NotNil(t, apiErr)
+			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+			assert.Equal(t, types.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
+			assert.Equal(t, tc.skipRetry, types.IsSkipRetryError(apiErr))
+			if !tc.skipRetry {
+				assert.Empty(t, recorder.Body.String(), "nothing may reach the client before a retry")
+			}
 		})
 	}
 }
