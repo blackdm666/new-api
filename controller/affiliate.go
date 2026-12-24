@@ -144,6 +144,21 @@ func RefreshAffiliateTransferRisk(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"updated": true})
 }
 
+// RefreshAffiliateInviterRisk re-scores a promoter on request of a reviewer
+// looking at their payout or tier upgrade.
+func RefreshAffiliateInviterRisk(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidId)
+		return
+	}
+	if _, _, err := model.EvaluateAffiliateInviterRisk(id); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"updated": true})
+}
+
 func affiliateTransferError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
@@ -313,6 +328,16 @@ func CreateAffiliatePayout(c *gin.Context) {
 	})
 	if affiliatePayoutError(c, err) {
 		return
+	}
+	// Score the requester so the reviewer sees the same self-referral evidence
+	// a balance transfer would show.
+	if payout.Status == model.AffiliatePayoutStatusPending {
+		userId := payout.UserId
+		gopool.Go(func() {
+			if _, _, err := model.EvaluateAffiliateInviterRisk(userId); err != nil {
+				common.SysError(fmt.Sprintf("affiliate payout risk evaluation failed user_id=%d: %s", userId, err.Error()))
+			}
+		})
 	}
 	common.ApiSuccess(c, payout)
 }

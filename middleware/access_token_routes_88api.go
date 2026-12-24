@@ -42,6 +42,7 @@ var accessToken88APIRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/affiliate/admin/transfers/:id/reject":            accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/transfers/:id/ignore":            accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/transfers/:id/risk":              accessTokenScopeRule("billing:write"),
+	"POST /api/affiliate/admin/inviters/:id/risk":               accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/commissions/:id/approve":         accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/commissions/:id/reject":          accessTokenScopeRule("billing:write"),
 	"GET /api/affiliate/admin/payouts/summary":                  accessTokenScopeRule("billing:read"),

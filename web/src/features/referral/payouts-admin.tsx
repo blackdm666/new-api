@@ -81,11 +81,17 @@ import {
   markAffiliatePayoutPaid,
   payAffiliatePayoutWithAlipay,
   refreshAffiliatePayoutAlipayStatus,
+  refreshAffiliateInviterRisk,
   rejectAffiliatePayout,
   closeAffiliatePayout,
 } from './api'
 import { AFFILIATE_PAYOUT_STATUS_META, formatCents } from './lib'
 import { OverflowNote } from './overflow-note'
+import {
+  AffiliateRescoreButton,
+  AffiliateRiskBadge,
+  AffiliateRiskEvidence,
+} from './risk-evidence'
 import {
   AFFILIATE_PAYOUT_STATUS,
   type AffiliatePayout,
@@ -109,6 +115,7 @@ export function AffiliatePayoutManagement() {
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [refreshingId, setRefreshingId] = useState<number | null>(null)
+  const [rescoringUserId, setRescoringUserId] = useState<number | null>(null)
   const debouncedKeyword = useDebounce(keyword, 300)
   const verification = useSecureVerification()
   const params = useMemo(
@@ -239,6 +246,24 @@ export function AffiliatePayoutManagement() {
     }
   }
 
+  const rescore = async (userId: number) => {
+    setRescoringUserId(userId)
+    try {
+      await refreshAffiliateInviterRisk(userId)
+      // The stored score is shared by the transfer, payout and upgrade lists.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-affiliate'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['admin-affiliate-payouts'],
+        }),
+      ])
+    } catch (error) {
+      toast.error(getUserFacingErrorMessage(error))
+    } finally {
+      setRescoringUserId(null)
+    }
+  }
+
   return (
     <Card data-card-hover='false'>
       <CardContent className='space-y-4'>
@@ -247,6 +272,11 @@ export function AffiliatePayoutManagement() {
           <p className='text-muted-foreground text-sm'>
             {t(
               'Review applications at any time. The 10th of each month is the planned payout date; record payment after the actual transfer is completed.'
+            )}
+          </p>
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Self-referral score: 5 or more is high risk, 3–4 is medium. Evidence is kept once recorded, so a later score does not drop because logins and logs have expired.'
             )}
           </p>
         </div>
@@ -332,6 +362,9 @@ export function AffiliatePayoutManagement() {
                 <TableHead>{t('Amount')}</TableHead>
                 <TableHead>{t('Payment information')}</TableHead>
                 <TableHead>{t('Status')}</TableHead>
+                <TableHead className='min-w-[260px]'>
+                  {t('Self-referral score')}
+                </TableHead>
                 <TableHead>{t('Scheduled payout date')}</TableHead>
                 <TableHead>{t('Submitted at')}</TableHead>
                 <TableHead className='w-[150px] min-w-[150px] text-center whitespace-nowrap'>
@@ -343,7 +376,7 @@ export function AffiliatePayoutManagement() {
               {!listQuery.isLoading && items.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={8}
+                    colSpan={9}
                     className='text-muted-foreground py-10 text-center'
                   >
                     {t('No payout applications')}
@@ -364,6 +397,9 @@ export function AffiliatePayoutManagement() {
                   }
                   refreshing={refreshingId === item.id}
                   onRefresh={() => void refreshAlipayStatus(item)}
+                  rescoring={rescoringUserId === item.user_id}
+                  rescoreDisabled={rescoringUserId !== null}
+                  onRescore={() => void rescore(item.user_id)}
                 />
               ))}
             </TableBody>
@@ -494,6 +530,9 @@ export function PayoutAdminRow(props: {
   directPayoutAvailable: boolean
   refreshing: boolean
   onRefresh: () => void
+  rescoring: boolean
+  rescoreDisabled: boolean
+  onRescore: () => void
 }) {
   const { t } = useTranslation()
   const meta = AFFILIATE_PAYOUT_STATUS_META[props.item.status]
@@ -550,6 +589,17 @@ export function PayoutAdminRow(props: {
             />
           ) : null}
         </div>
+      </TableCell>
+      <TableCell className='max-w-[420px] min-w-[260px] align-top whitespace-normal'>
+        <div className='flex items-center gap-1'>
+          <AffiliateRiskBadge item={props.item} />
+          <AffiliateRescoreButton
+            rescoring={props.rescoring}
+            disabled={props.rescoreDisabled}
+            onRescore={props.onRescore}
+          />
+        </div>
+        {props.item.risk ? <AffiliateRiskEvidence item={props.item} /> : null}
       </TableCell>
       <TableCell className='text-xs'>
         {formatTimestampToDate(props.item.eligible_settlement_time)}

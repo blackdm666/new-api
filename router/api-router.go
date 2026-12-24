@@ -209,6 +209,7 @@ func SetApiRouter(router *gin.Engine) {
 			affiliateAdminRoute.POST("/transfers/:id/reject", middleware.CriticalRateLimit(), controller.RejectAffiliateTransfer)
 			affiliateAdminRoute.POST("/transfers/:id/ignore", middleware.CriticalRateLimit(), controller.IgnoreAffiliateTransfer)
 			affiliateAdminRoute.POST("/transfers/:id/risk", middleware.CriticalRateLimit(), controller.RefreshAffiliateTransferRisk)
+			affiliateAdminRoute.POST("/inviters/:id/risk", middleware.CriticalRateLimit(), controller.RefreshAffiliateInviterRisk)
 			affiliateAdminRoute.POST("/commissions/:id/approve", middleware.CriticalRateLimit(), controller.ApproveAffiliateCommission)
 			affiliateAdminRoute.POST("/commissions/:id/reject", middleware.CriticalRateLimit(), controller.RejectAffiliateCommission)
 			affiliateAdminRoute.GET("/payouts/summary", controller.GetAdminAffiliatePayoutSummary)

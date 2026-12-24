@@ -59,6 +59,8 @@ func TestMain(m *testing.M) {
 		&AffiliateCommission{},
 		&AffiliateUpgradeNotice{},
 		&AffiliateUpgradeIgnore{},
+		&AffiliateInviterRisk{},
+		&AffiliateRiskEvidence{},
 		&AffiliateAccount{},
 		&AffiliatePayout{},
 		&AffiliateTransfer{},
@@ -115,6 +117,8 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM marketing_suppressions")
 		DB.Exec("DELETE FROM affiliate_transfers")
 		DB.Exec("DELETE FROM affiliate_upgrade_ignores")
+		DB.Exec("DELETE FROM affiliate_inviter_risks")
+		DB.Exec("DELETE FROM affiliate_risk_evidences")
 		DB.Exec("DELETE FROM affiliate_accounts")
 		DB.Exec("DELETE FROM email_deliveries")
 		DB.Exec("DELETE FROM email_delivery_attempts")

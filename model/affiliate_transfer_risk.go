@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"gorm.io/gorm"
 )
 
 // Self-referral risk scoring for commission-to-balance review. The rules were
@@ -25,6 +26,13 @@ import (
 // A cold IP is one seen on at most affiliateRiskColdIPMaxUsers accounts, which
 // keeps proxies, company exits and our own servers from matching everyone.
 // The score is the highest invitee-pair score plus the inviter-level bonuses.
+//
+// Evidence that depends on data which expires or can be edited (shared IP,
+// browser, similar name, video-only usage, invitee clusters) is kept in
+// AffiliateRiskEvidence / AffiliateInviterRisk once seen, so a later evaluation
+// cannot score lower just because sessions and logs are gone. Fresh data that
+// contradicts kept evidence still wins: an IP that both accounts still use but
+// that has become busy, or an invitee that now consumes non-video models.
 const (
 	AffiliateRiskHighScore   = 5
 	AffiliateRiskMediumScore = 3
@@ -50,21 +58,26 @@ const (
 var affiliateRiskGeneratedUsername = regexp.MustCompile(`^[a-z]+_\d+$`)
 
 type AffiliateRiskPair struct {
-	InviteeId              int      `json:"invitee_id"`
-	InviteeUsername        string   `json:"invitee_username"`
-	Score                  int      `json:"score"`
-	Signals                []string `json:"signals"`
-	SharedIp               string   `json:"shared_ip,omitempty"`
-	RegistrationGapSeconds int64    `json:"registration_gap_seconds"`
-	CommissionCents        int64    `json:"commission_cents"`
+	InviteeId       int      `json:"invitee_id"`
+	InviteeUsername string   `json:"invitee_username"`
+	Score           int      `json:"score"`
+	Signals         []string `json:"signals"`
+	SharedIp        string   `json:"shared_ip,omitempty"`
+	// EvidenceTime is when the shared IP was first recorded for the pair.
+	EvidenceTime           int64 `json:"evidence_time,omitempty"`
+	RegistrationGapSeconds int64 `json:"registration_gap_seconds"`
+	CommissionCents        int64 `json:"commission_cents"`
 }
 
 type AffiliateRiskDetail struct {
-	InviteeCount              int                 `json:"invitee_count"`
-	SingleInvitee             bool                `json:"single_invitee"`
-	InviteeClusterCount       int                 `json:"invitee_cluster_count"`
-	SuspiciousCommissionCents int64               `json:"suspicious_commission_cents"`
-	Pairs                     []AffiliateRiskPair `json:"pairs"`
+	InviteeCount              int   `json:"invitee_count"`
+	SingleInvitee             bool  `json:"single_invitee"`
+	InviteeClusterCount       int   `json:"invitee_cluster_count"`
+	SuspiciousCommissionCents int64 `json:"suspicious_commission_cents"`
+	// TotalCommissionCents is the approved commission of all evaluated invitees,
+	// the base for the suspicious share.
+	TotalCommissionCents int64               `json:"total_commission_cents"`
+	Pairs                []AffiliateRiskPair `json:"pairs"`
 }
 
 type affiliateRiskUser struct {
@@ -83,7 +96,8 @@ type affiliateRiskFootprint struct {
 }
 
 // EvaluateAffiliateInviterRisk scores how likely the inviter's paying invitees
-// are the inviter's own accounts.
+// are the inviter's own accounts, merges what it sees with the evidence kept
+// from earlier evaluations, and stores both the evidence and the score.
 func EvaluateAffiliateInviterRisk(inviterId int) (int, *AffiliateRiskDetail, error) {
 	detail := &AffiliateRiskDetail{Pairs: []AffiliateRiskPair{}}
 	type inviteeCommission struct {
@@ -103,6 +117,9 @@ func EvaluateAffiliateInviterRisk(inviterId int) (int, *AffiliateRiskDetail, err
 	detail.InviteeCount = len(commissions)
 	if len(commissions) == 0 {
 		return 0, detail, nil
+	}
+	for _, row := range commissions {
+		detail.TotalCommissionCents += row.Cents
 	}
 
 	ids := []int{inviterId}
@@ -169,91 +186,196 @@ func EvaluateAffiliateInviterRisk(inviterId int) (int, *AffiliateRiskDetail, err
 		}
 	}
 
+	// What the current sessions and logs show for each invitee.
+	type observation struct {
+		invitee       affiliateRiskUser
+		cents         int64
+		sharedIp      string
+		sameUserAgent bool
+		similarName   bool
+		// busyIPs are IPs both accounts still use that are no longer cold.
+		busyIPs map[string]bool
+		// hasUsage reports whether the sampled logs show any consumption.
+		hasUsage  bool
+		videoOnly bool
+	}
 	inviterNames := affiliateRiskNameTokens(inviter)
-	quotaPerUnit := int(common.QuotaPerUnit)
-	maxPairScore := 0
+	generation := jsplugin.DefaultRegistry.Generation()
+	observations := make([]observation, 0, len(commissions))
 	for _, row := range commissions {
 		invitee, ok := users[row.InviteeId]
 		if !ok {
 			continue
 		}
-		pair := AffiliateRiskPair{
-			InviteeId:       invitee.Id,
-			InviteeUsername: invitee.Username,
-			Signals:         []string{},
-			CommissionCents: row.Cents,
-		}
-		if inviter.CreatedAt > 0 && invitee.CreatedAt > 0 {
-			pair.RegistrationGapSeconds = invitee.CreatedAt - inviter.CreatedAt
-		}
+		seen := observation{invitee: invitee, cents: row.Cents, busyIPs: map[string]bool{}}
 		for ip := range footprints[invitee.Id].ips {
-			if coldIPs[ip] && footprints[inviterId].ips[ip] {
-				pair.SharedIp = ip
-				break
+			if !footprints[inviterId].ips[ip] {
+				continue
+			}
+			cold, checked := coldIPs[ip]
+			if checked && !cold {
+				seen.busyIPs[ip] = true
+			}
+			if cold && (seen.sharedIp == "" || ip < seen.sharedIp) {
+				seen.sharedIp = ip
 			}
 		}
-		if pair.SharedIp != "" {
-			pair.Score += 3
-			pair.Signals = append(pair.Signals, AffiliateRiskSignalSharedIP)
+		if seen.sharedIp != "" {
 			for userAgent := range footprints[invitee.Id].userAgents {
 				if footprints[inviterId].userAgents[userAgent] {
-					pair.Score++
-					pair.Signals = append(pair.Signals, AffiliateRiskSignalSameUserAgent)
+					seen.sameUserAgent = true
 					break
 				}
 			}
 		}
-		if inviter.CreatedAt > 0 && invitee.CreatedAt > 0 && max(pair.RegistrationGapSeconds, -pair.RegistrationGapSeconds) < affiliateRiskRegistrationWindow {
-			pair.Score += 2
-			pair.Signals = append(pair.Signals, AffiliateRiskSignalRegisteredClose)
-		}
-		if inviter.UsedQuota < quotaPerUnit && invitee.UsedQuota >= quotaPerUnit {
-			pair.Score += 2
-			pair.Signals = append(pair.Signals, AffiliateRiskSignalInviterIdle)
-		}
-		if affiliateRiskNamesSimilar(inviterNames, affiliateRiskNameTokens(invitee)) {
-			pair.Score += 2
-			pair.Signals = append(pair.Signals, AffiliateRiskSignalSimilarName)
-		}
+		seen.similarName = affiliateRiskNamesSimilar(inviterNames, affiliateRiskNameTokens(invitee))
 		if models := footprints[invitee.Id].models; len(models) > 0 {
-			generation := jsplugin.DefaultRegistry.Generation()
-			videoOnly := true
+			seen.hasUsage = true
+			seen.videoOnly = true
 			for modelName := range models {
 				if !IsVideoGenerationModel(generation, modelName) {
-					videoOnly = false
+					seen.videoOnly = false
 					break
 				}
 			}
-			if videoOnly {
+		}
+		observations = append(observations, seen)
+	}
+
+	quotaPerUnit := int(common.QuotaPerUnit)
+	score := 0
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		// Evaluations of one promoter run one at a time so merged evidence is
+		// never overwritten by a concurrent run that saw less.
+		if err := lockForUpdate(tx.Unscoped()).Select("id").Where("id = ?", inviterId).First(&User{}).Error; err != nil {
+			return err
+		}
+		keptRows := []*AffiliateRiskEvidence{}
+		if err := tx.Where("inviter_id = ?", inviterId).Find(&keptRows).Error; err != nil {
+			return err
+		}
+		kept := make(map[int]*AffiliateRiskEvidence, len(keptRows))
+		for _, row := range keptRows {
+			kept[row.InviteeId] = row
+		}
+		summary := &AffiliateInviterRisk{}
+		if err := tx.Where("inviter_id = ?", inviterId).Limit(1).Find(summary).Error; err != nil {
+			return err
+		}
+
+		now := common.GetTimestamp()
+		newEvidence := []*AffiliateRiskEvidence{}
+		maxPairScore := 0
+		for _, seen := range observations {
+			evidence := kept[seen.invitee.Id]
+			if evidence == nil {
+				evidence = &AffiliateRiskEvidence{InviterId: inviterId, InviteeId: seen.invitee.Id}
+			}
+			before := *evidence
+			if evidence.SharedIp != "" && seen.busyIPs[evidence.SharedIp] {
+				evidence.SharedIp, evidence.SharedIpTime, evidence.SameUserAgent = "", 0, false
+			}
+			if evidence.SharedIp == "" && seen.sharedIp != "" {
+				evidence.SharedIp, evidence.SharedIpTime = seen.sharedIp, now
+			}
+			if evidence.SharedIp != "" && seen.sameUserAgent {
+				evidence.SameUserAgent = true
+			}
+			if seen.similarName {
+				evidence.SimilarName = true
+			}
+			if seen.hasUsage {
+				evidence.VideoOnly = seen.videoOnly
+			}
+			switch {
+			case evidence.Id == 0 && (evidence.SharedIp != "" || evidence.SimilarName || evidence.VideoOnly):
+				newEvidence = append(newEvidence, evidence)
+			case evidence.Id != 0 && *evidence != before:
+				if err := tx.Save(evidence).Error; err != nil {
+					return err
+				}
+			}
+
+			pair := AffiliateRiskPair{
+				InviteeId:       seen.invitee.Id,
+				InviteeUsername: seen.invitee.Username,
+				Signals:         []string{},
+				CommissionCents: seen.cents,
+			}
+			if inviter.CreatedAt > 0 && seen.invitee.CreatedAt > 0 {
+				pair.RegistrationGapSeconds = seen.invitee.CreatedAt - inviter.CreatedAt
+			}
+			if evidence.SharedIp != "" {
+				pair.SharedIp = evidence.SharedIp
+				pair.EvidenceTime = evidence.SharedIpTime
+				pair.Score += 3
+				pair.Signals = append(pair.Signals, AffiliateRiskSignalSharedIP)
+				if evidence.SameUserAgent {
+					pair.Score++
+					pair.Signals = append(pair.Signals, AffiliateRiskSignalSameUserAgent)
+				}
+			}
+			if inviter.CreatedAt > 0 && seen.invitee.CreatedAt > 0 && max(pair.RegistrationGapSeconds, -pair.RegistrationGapSeconds) < affiliateRiskRegistrationWindow {
+				pair.Score += 2
+				pair.Signals = append(pair.Signals, AffiliateRiskSignalRegisteredClose)
+			}
+			if inviter.UsedQuota < quotaPerUnit && seen.invitee.UsedQuota >= quotaPerUnit {
+				pair.Score += 2
+				pair.Signals = append(pair.Signals, AffiliateRiskSignalInviterIdle)
+			}
+			if evidence.SimilarName {
+				pair.Score += 2
+				pair.Signals = append(pair.Signals, AffiliateRiskSignalSimilarName)
+			}
+			if evidence.VideoOnly {
 				pair.Score += AffiliateRiskHighScore
 				pair.Signals = append(pair.Signals, AffiliateRiskSignalVideoOnly)
 			}
+			if pair.Score >= AffiliateRiskMediumScore {
+				detail.SuspiciousCommissionCents += pair.CommissionCents
+			}
+			maxPairScore = max(maxPairScore, pair.Score)
+			if pair.Score > 0 {
+				detail.Pairs = append(detail.Pairs, pair)
+			}
 		}
-		if pair.Score >= AffiliateRiskMediumScore {
-			detail.SuspiciousCommissionCents += pair.CommissionCents
+		if len(newEvidence) > 0 {
+			if err := tx.CreateInBatches(newEvidence, 200).Error; err != nil {
+				return err
+			}
 		}
-		maxPairScore = max(maxPairScore, pair.Score)
-		if pair.Score > 0 {
-			detail.Pairs = append(detail.Pairs, pair)
+		slices.SortStableFunc(detail.Pairs, func(a, b AffiliateRiskPair) int {
+			if a.Score != b.Score {
+				return b.Score - a.Score
+			}
+			return int(b.CommissionCents - a.CommissionCents)
+		})
+		if len(detail.Pairs) > affiliateRiskMaxReportedPairs {
+			detail.Pairs = detail.Pairs[:affiliateRiskMaxReportedPairs]
 		}
-	}
-	slices.SortStableFunc(detail.Pairs, func(a, b AffiliateRiskPair) int {
-		if a.Score != b.Score {
-			return b.Score - a.Score
-		}
-		return int(b.CommissionCents - a.CommissionCents)
-	})
-	if len(detail.Pairs) > affiliateRiskMaxReportedPairs {
-		detail.Pairs = detail.Pairs[:affiliateRiskMaxReportedPairs]
-	}
 
-	score := maxPairScore
-	if len(commissions) == 1 {
-		detail.SingleInvitee = true
-		score++
-	}
-	if detail.InviteeClusterCount > 0 {
-		score += 2
+		detail.InviteeClusterCount = max(detail.InviteeClusterCount, summary.InviteeClusterCount)
+		score = maxPairScore
+		if len(commissions) == 1 {
+			detail.SingleInvitee = true
+			score++
+		}
+		if detail.InviteeClusterCount > 0 {
+			score += 2
+		}
+		encoded, err := common.Marshal(detail)
+		if err != nil {
+			return err
+		}
+		summary.InviterId = inviterId
+		summary.Score = score
+		summary.Detail = string(encoded)
+		summary.InviteeClusterCount = detail.InviteeClusterCount
+		summary.EvaluatedTime = now
+		return tx.Save(summary).Error
+	})
+	if err != nil {
+		return 0, nil, err
 	}
 	return score, detail, nil
 }
@@ -327,10 +449,11 @@ func collectAffiliateRiskFootprints(ids []int) (map[int]*affiliateRiskFootprint,
 	return footprints, nil
 }
 
-// affiliateRiskColdIPs returns the IPs that appear on two or more evaluated
-// accounts and on no more than affiliateRiskColdIPMaxUsers accounts overall.
-// IPs shared with the inviter are checked first so the pair signal survives
-// the popularity-check cap on very large promoters.
+// affiliateRiskColdIPs reports, for every IP on two or more evaluated accounts
+// whose popularity was determined, whether it is cold: seen on no more than
+// affiliateRiskColdIPMaxUsers accounts overall. An IP left out of the result
+// was not checked. IPs shared with the inviter are checked first so the pair
+// signal survives the popularity-check cap on very large promoters.
 func affiliateRiskColdIPs(inviterId int, ids []int, footprints map[int]*affiliateRiskFootprint) (map[string]bool, error) {
 	owners := map[string]map[int]bool{}
 	for _, id := range ids {
@@ -341,9 +464,13 @@ func affiliateRiskColdIPs(inviterId int, ids []int, footprints map[int]*affiliat
 			owners[ip][id] = true
 		}
 	}
+	cold := map[string]bool{}
 	candidates := []string{}
 	for ip, users := range owners {
-		if len(users) >= 2 && len(users) <= affiliateRiskColdIPMaxUsers {
+		switch {
+		case len(users) > affiliateRiskColdIPMaxUsers:
+			cold[ip] = false
+		case len(users) >= 2:
 			candidates = append(candidates, ip)
 		}
 	}
@@ -357,7 +484,6 @@ func affiliateRiskColdIPs(inviterId int, ids []int, footprints map[int]*affiliat
 		}
 		return strings.Compare(a, b)
 	})
-	cold := map[string]bool{}
 	for _, ip := range candidates[:min(len(candidates), affiliateRiskMaxPopularityChecks)] {
 		seen := map[int]bool{}
 		for id := range owners[ip] {
@@ -379,9 +505,7 @@ func affiliateRiskColdIPs(inviterId int, ids []int, footprints map[int]*affiliat
 				seen[id] = true
 			}
 		}
-		if len(seen) <= affiliateRiskColdIPMaxUsers {
-			cold[ip] = true
-		}
+		cold[ip] = len(seen) <= affiliateRiskColdIPMaxUsers
 	}
 	return cold, nil
 }

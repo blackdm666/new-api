@@ -48,6 +48,7 @@ import {
   fetchAffiliateNotificationFailures,
   fetchAffiliateUpgradeCandidates,
   ignoreAffiliateUpgrade,
+  refreshAffiliateInviterRisk,
   retryAffiliateNotification,
 } from './api'
 import { AffiliateCommissionLedger } from './commission-ledger-admin'
@@ -59,10 +60,15 @@ import {
   promoterTierLabelKey,
 } from './lib'
 import { AffiliatePayoutManagement } from './payouts-admin'
+import {
+  AffiliateRescoreButton,
+  AffiliateRiskBadge,
+  AffiliateRiskEvidence,
+} from './risk-evidence'
 import { AffiliateTransferReview } from './transfer-review-admin'
 import { AffiliateTransferManagement } from './transfers-admin'
 import type { AffiliateUpgradeCandidate } from './types'
-import { UpgradeReviewActions } from './upgrade-review-actions'
+import { TopInviteeShare, UpgradeReviewActions } from './upgrade-review-actions'
 
 export function AdminAffiliatePage() {
   const { t } = useTranslation()
@@ -73,6 +79,9 @@ export function AdminAffiliatePage() {
     useState<AffiliateUpgradeCandidate | null>(null)
   const [ignoreNote, setIgnoreNote] = useState('')
   const [ignoring, setIgnoring] = useState(false)
+  const [rescoringInviterId, setRescoringInviterId] = useState<number | null>(
+    null
+  )
   const summaryQuery = useQuery({
     queryKey: ['admin-affiliate', 'summary'],
     queryFn: fetchAdminAffiliateSummary,
@@ -114,6 +123,24 @@ export function AdminAffiliatePage() {
       toast.error(getUserFacingErrorMessage(error))
     } finally {
       setIgnoring(false)
+    }
+  }
+
+  const rescoreInviter = async (inviterId: number) => {
+    setRescoringInviterId(inviterId)
+    try {
+      await refreshAffiliateInviterRisk(inviterId)
+      // The stored score is shared by the transfer, payout and upgrade lists.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-affiliate'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['admin-affiliate-payouts'],
+        }),
+      ])
+    } catch (error) {
+      toast.error(getUserFacingErrorMessage(error))
+    } finally {
+      setRescoringInviterId(null)
     }
   }
 
@@ -217,6 +244,11 @@ export function AdminAffiliatePage() {
                       'Promoters shown here reached either the people or top-up amount criterion and can be upgraded after review.'
                     )}
                   </p>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'The self-referral score appears once a promoter has asked for a balance transfer or payout; use the re-score button to score anyone else. Promoters with many invitees take longer to score.'
+                    )}
+                  </p>
                 </div>
                 <div className='overflow-x-auto rounded-lg border'>
                   <Table>
@@ -225,6 +257,9 @@ export function AdminAffiliatePage() {
                         <TableHead>{t('Promoter')}</TableHead>
                         <TableHead>{t('Current tier')}</TableHead>
                         <TableHead>{t('Upgrade criteria')}</TableHead>
+                        <TableHead className='min-w-[260px]'>
+                          {t('Self-referral score')}
+                        </TableHead>
                         <TableHead>{t('Target tier')}</TableHead>
                         <TableHead className='text-right'>
                           {t('Actions')}
@@ -295,7 +330,25 @@ export function AdminAffiliatePage() {
                                   </strong>
                                 </span>
                               </div>
+                              <TopInviteeShare item={item} />
                             </div>
+                          </TableCell>
+                          <TableCell className='max-w-[420px] min-w-[260px] align-top whitespace-normal'>
+                            <div className='flex items-center gap-1'>
+                              <AffiliateRiskBadge item={item} />
+                              <AffiliateRescoreButton
+                                rescoring={
+                                  rescoringInviterId === item.inviter_id
+                                }
+                                disabled={rescoringInviterId !== null}
+                                onRescore={() =>
+                                  void rescoreInviter(item.inviter_id)
+                                }
+                              />
+                            </div>
+                            {item.risk ? (
+                              <AffiliateRiskEvidence item={item} />
+                            ) : null}
                           </TableCell>
                           <TableCell>
                             <Badge
@@ -331,7 +384,7 @@ export function AdminAffiliatePage() {
                       (upgradeQuery.data?.items.length ?? 0) === 0 ? (
                         <TableRow>
                           <TableCell
-                            colSpan={5}
+                            colSpan={6}
                             className='text-muted-foreground py-8 text-center'
                           >
                             {t('No promoters awaiting upgrade')}

@@ -318,7 +318,7 @@ func TestAffiliatePayoutCloseDatabaseMatrix(t *testing.T) {
 				initCol()
 				_ = sqlDB.Close()
 			})
-			require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliatePayout{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliatePayout{}, &AffiliateInviterRisk{}))
 			for _, table := range []any{&AffiliatePayout{}, &AffiliateAccount{}, &User{}} {
 				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
 			}

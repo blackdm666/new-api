@@ -342,7 +342,7 @@ func TestAffiliateReviewIgnoreDatabaseMatrix(t *testing.T) {
 				_ = sqlDB.Close()
 			})
 			for range 2 {
-				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliatePayout{}, &AffiliateTransfer{}))
+				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliateInviterRisk{}, &AffiliatePayout{}, &AffiliateTransfer{}))
 			}
 			for _, table := range []any{&AffiliateTransfer{}, &AffiliatePayout{}, &AffiliateUpgradeIgnore{}, &AffiliateUpgradeNotice{}, &AffiliateCommission{}, &AffiliateAccount{}, &User{}} {
 				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
@@ -467,6 +467,181 @@ func TestAffiliateReviewIgnoreDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, int64(400), account.AvailableCents)
 			assert.Equal(t, int64(600), account.FrozenCents)
 			assert.Equal(t, int64(1_000), account.LifetimeEarnedCents)
+		})
+	}
+}
+
+// TestAffiliateRiskEvidenceDatabaseMatrix covers the kept self-referral
+// evidence on every supported database: the two tables are added to a database
+// that already holds referral data, a later evaluation keeps what an earlier
+// one saw after sessions and logs are gone, fresh contradicting data clears it,
+// and reviewers get the stored score on payouts and tier upgrades.
+func TestAffiliateRiskEvidenceDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			kind := common.DatabaseTypeSQLite
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(filepath.Join(t.TempDir(), "risk-evidence.db"))
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+				kind = common.DatabaseTypeMySQL
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+				kind = common.DatabaseTypePostgreSQL
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			oldDB, oldLog := DB, LOG_DB
+			oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			DB, LOG_DB = db, db
+			common.SetDatabaseTypes(kind, kind)
+			initCol()
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() {
+				DB, LOG_DB = oldDB, oldLog
+				common.SetDatabaseTypes(oldMain, oldLogType)
+				initCol()
+				_ = sqlDB.Close()
+			})
+
+			// Start from the schema of the latest release, with referral data in it.
+			released := []any{&User{}, &UserSession{}, &Log{}, &AuditLog{}, &Channel{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliatePayout{}, &AffiliateTransfer{}}
+			require.NoError(t, db.Migrator().DropTable(&AffiliateInviterRisk{}, &AffiliateRiskEvidence{}))
+			require.NoError(t, db.AutoMigrate(released...))
+			for _, table := range released {
+				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
+			}
+			originalQuotaPerUnit := common.QuotaPerUnit
+			common.QuotaPerUnit = 500_000
+			t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+			quotaPerUnit := int(common.QuotaPerUnit)
+			enableAffiliateForTest(t)
+			setAffiliateOptionForTest(t, AffiliateUpgradeInviteesThresholdOptionKey, "2")
+			setAffiliateOptionForTest(t, AffiliateGoldUpgradeInviteesThresholdOptionKey, "3")
+			page := &common.PageInfo{Page: 1, PageSize: 10}
+
+			promoter := &User{Username: "rainc", AffCode: "evidence-promoter", Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, CreatedAt: 1_000_000}
+			require.NoError(t, db.Create(promoter).Error)
+			selfAccount := &User{Username: "esun", AffCode: "evidence-self", Email: "rainc0627@qq.com", Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, InviterId: promoter.Id, CreatedAt: 1_000_360, UsedQuota: 90 * quotaPerUnit}
+			friend := &User{Username: "friend-account", AffCode: "evidence-friend", Email: "friend@example.com", Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, InviterId: promoter.Id, CreatedAt: 9_000_000}
+			require.NoError(t, db.Create(selfAccount).Error)
+			require.NoError(t, db.Create(friend).Error)
+			require.NoError(t, db.Create(&AffiliateCommission{InviterId: promoter.Id, InviteeId: selfAccount.Id, TopUpId: 9_101, TradeNo: "evidence-self", Status: AffiliateCommissionStatusApproved, TopUpAmountCents: 9_000, CommissionCents: 500}).Error)
+			require.NoError(t, db.Create(&AffiliateCommission{InviterId: promoter.Id, InviteeId: friend.Id, TopUpId: 9_102, TradeNo: "evidence-friend", Status: AffiliateCommissionStatusApproved, TopUpAmountCents: 1_000, CommissionCents: 500}).Error)
+			require.NoError(t, db.Create(&AffiliateAccount{UserId: promoter.Id, AvailableCents: 900, FrozenCents: 100, LifetimeEarnedCents: 1_000}).Error)
+			require.NoError(t, db.Create(&AffiliatePayout{UserId: promoter.Id, RequestId: "evidence-payout", AmountCents: 100, Status: AffiliatePayoutStatusPending, AccountName: "test"}).Error)
+			shareSession := func(sid string, userId int) {
+				require.NoError(t, db.Create(&UserSession{SID: sid, UserID: userId, Status: "active", RefreshHash: "hash", LoginMethod: "password", IP: "203.0.113.7", UserAgent: "Mozilla/5.0 Test", ExpiresAt: 1, LastActiveAt: 1}).Error)
+			}
+			shareSession("evidence-promoter", promoter.Id)
+			shareSession("evidence-self", selfAccount.Id)
+			require.NoError(t, db.Create(&Log{UserId: selfAccount.Id, Type: LogTypeConsume, ModelName: "claude-opus-5-5", Ip: "192.168.1.9", CreatedAt: 1}).Error)
+			require.NoError(t, db.Create(&Log{UserId: friend.Id, Type: LogTypeConsume, ModelName: "veo-3.1-fast", Ip: "192.168.1.9", CreatedAt: 1}).Error)
+
+			// The upgrade adds the two tables and leaves the existing data alone.
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&AffiliateInviterRisk{}, &AffiliateRiskEvidence{}))
+			}
+			var commissionCount int64
+			require.NoError(t, db.Model(&AffiliateCommission{}).Count(&commissionCount).Error)
+			assert.Equal(t, int64(2), commissionCount)
+			adminPayouts, _, err := ListAffiliatePayouts(AffiliatePayoutQueryOptions{IncludeAdminRemarks: true}, page)
+			require.NoError(t, err)
+			require.Len(t, adminPayouts, 1)
+			assert.Zero(t, adminPayouts[0].RiskEvaluatedTime)
+			assert.Nil(t, adminPayouts[0].Risk)
+
+			selfSignals := []string{AffiliateRiskSignalSharedIP, AffiliateRiskSignalSameUserAgent, AffiliateRiskSignalRegisteredClose, AffiliateRiskSignalInviterIdle, AffiliateRiskSignalSimilarName}
+			score, detail, err := EvaluateAffiliateInviterRisk(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 10, score)
+			assert.Equal(t, int64(1_000), detail.TotalCommissionCents)
+			assert.Equal(t, int64(1_000), detail.SuspiciousCommissionCents)
+			require.Len(t, detail.Pairs, 2)
+			assert.Equal(t, selfSignals, detail.Pairs[0].Signals)
+			assert.Equal(t, "203.0.113.7", detail.Pairs[0].SharedIp)
+			assert.Positive(t, detail.Pairs[0].EvidenceTime)
+			assert.Equal(t, []string{AffiliateRiskSignalVideoOnly}, detail.Pairs[1].Signals)
+
+			// Sessions and logs expire and the alt account is renamed: the
+			// evidence recorded above still counts.
+			require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&UserSession{}).Error)
+			require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Log{}).Error)
+			require.NoError(t, db.Model(&User{}).Where("id = ?", selfAccount.Id).Updates(map[string]any{"username": "zzz-renamed", "email": "other@example.com"}).Error)
+			firstSeen := detail.Pairs[0].EvidenceTime
+			score, detail, err = EvaluateAffiliateInviterRisk(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 10, score)
+			require.Len(t, detail.Pairs, 2)
+			assert.Equal(t, "zzz-renamed", detail.Pairs[0].InviteeUsername)
+			assert.Equal(t, selfSignals, detail.Pairs[0].Signals)
+			assert.Equal(t, "203.0.113.7", detail.Pairs[0].SharedIp)
+			assert.Equal(t, firstSeen, detail.Pairs[0].EvidenceTime)
+			assert.Equal(t, []string{AffiliateRiskSignalVideoOnly}, detail.Pairs[1].Signals)
+
+			// Fresh usage settles the video-only signal: the friend now uses a
+			// chat model too.
+			require.NoError(t, db.Create(&Log{UserId: friend.Id, Type: LogTypeConsume, ModelName: "claude-opus-5-5", Ip: "192.168.1.9", CreatedAt: 2}).Error)
+			score, detail, err = EvaluateAffiliateInviterRisk(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 10, score)
+			require.Len(t, detail.Pairs, 1)
+			assert.Equal(t, selfAccount.Id, detail.Pairs[0].InviteeId)
+			assert.Equal(t, int64(500), detail.SuspiciousCommissionCents)
+
+			// Both accounts are still on the recorded IP, but it is now a busy
+			// exit shared by more than four accounts: the IP evidence is dropped.
+			shareSession("evidence-promoter-2", promoter.Id)
+			shareSession("evidence-self-2", selfAccount.Id)
+			for i, userId := range []int{9_001, 9_002, 9_003} {
+				shareSession("evidence-busy-"+strconv.Itoa(i), userId)
+			}
+			score, detail, err = EvaluateAffiliateInviterRisk(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 6, score)
+			require.Len(t, detail.Pairs, 1)
+			assert.Equal(t, []string{AffiliateRiskSignalRegisteredClose, AffiliateRiskSignalInviterIdle, AffiliateRiskSignalSimilarName}, detail.Pairs[0].Signals)
+			assert.Empty(t, detail.Pairs[0].SharedIp)
+			assert.Zero(t, detail.Pairs[0].EvidenceTime)
+			var evidenceCount int64
+			require.NoError(t, db.Model(&AffiliateRiskEvidence{}).Count(&evidenceCount).Error)
+			assert.Equal(t, int64(2), evidenceCount)
+
+			// Reviewers see the stored score on the payout and the tier upgrade;
+			// the requester does not.
+			adminPayouts, _, err = ListAffiliatePayouts(AffiliatePayoutQueryOptions{IncludeAdminRemarks: true}, page)
+			require.NoError(t, err)
+			require.Len(t, adminPayouts, 1)
+			assert.Equal(t, 6, adminPayouts[0].RiskScore)
+			assert.Positive(t, adminPayouts[0].RiskEvaluatedTime)
+			require.NotNil(t, adminPayouts[0].Risk)
+			assert.Equal(t, int64(1_000), adminPayouts[0].Risk.TotalCommissionCents)
+			ownPayouts, _, err := ListAffiliatePayouts(AffiliatePayoutQueryOptions{UserId: promoter.Id}, page)
+			require.NoError(t, err)
+			require.Len(t, ownPayouts, 1)
+			assert.Zero(t, ownPayouts[0].RiskScore)
+			assert.Zero(t, ownPayouts[0].RiskEvaluatedTime)
+			assert.Nil(t, ownPayouts[0].Risk)
+
+			candidates, total, err := ListAffiliateUpgradeCandidates(page)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), total)
+			assert.Equal(t, 6, candidates[0].RiskScore)
+			require.NotNil(t, candidates[0].Risk)
+			assert.Equal(t, int64(10_000), candidates[0].EffectiveTopUpAmountCents)
+			assert.Equal(t, int64(9_000), candidates[0].TopInviteeTopUpAmountCents)
 		})
 	}
 }

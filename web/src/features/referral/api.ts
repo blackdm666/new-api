@@ -202,6 +202,16 @@ export async function ignoreAffiliateTransfer(
   unwrap(response.data)
 }
 
+// Scores a promoter again from the current data and keeps the evidence.
+export async function refreshAffiliateInviterRisk(
+  inviterId: number
+): Promise<void> {
+  const response = await api.post<ApiResponse<unknown>>(
+    `/api/affiliate/admin/inviters/${inviterId}/risk`
+  )
+  unwrap(response.data)
+}
+
 export async function refreshAffiliateTransferRisk(id: number): Promise<void> {
   const response = await api.post<ApiResponse<unknown>>(
     `/api/affiliate/admin/transfers/${id}/risk`

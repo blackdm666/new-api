@@ -27,7 +27,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -54,20 +53,15 @@ import {
   refreshAffiliateTransferRisk,
   rejectAffiliateTransfer,
 } from './api'
+import { formatCents } from './lib'
 import {
-  AFFILIATE_RISK_LEVEL_META,
-  AFFILIATE_RISK_SIGNAL_LABEL_KEYS,
-  affiliateRiskLevel,
-  formatCents,
-} from './lib'
-import {
-  AFFILIATE_TRANSFER_STATUS,
-  type AffiliateRiskPair,
-  type AffiliateTransfer,
-} from './types'
+  AffiliateRescoreButton,
+  AffiliateRiskBadge,
+  AffiliateRiskEvidence,
+} from './risk-evidence'
+import { AFFILIATE_TRANSFER_STATUS, type AffiliateTransfer } from './types'
 
 const PAGE_SIZE = 10
-const SHOWN_PAIRS = 3
 
 export type TransferReviewAction = 'approve' | 'reject' | 'ignore'
 
@@ -164,7 +158,13 @@ export function AffiliateTransferReview() {
     setRescoringId(id)
     try {
       await refreshAffiliateTransferRisk(id)
-      await query.refetch()
+      // The stored score is shared by the transfer, payout and upgrade lists.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-affiliate'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['admin-affiliate-payouts'],
+        }),
+      ])
     } catch (error) {
       toast.error(getUserFacingErrorMessage(error))
     } finally {
@@ -247,10 +247,10 @@ export function AffiliateTransferReview() {
                       {formatCents(item.amount_cents)}
                     </TableCell>
                     <TableCell>
-                      <TransferRiskBadge item={item} />
+                      <AffiliateRiskBadge item={item} scoring />
                     </TableCell>
                     <TableCell className='max-w-[480px] min-w-[320px] whitespace-normal'>
-                      <TransferRiskEvidence item={item} />
+                      <AffiliateRiskEvidence item={item} />
                     </TableCell>
                     <TableCell className='text-muted-foreground text-xs whitespace-nowrap'>
                       {formatTimestampToDate(item.created_time)}
@@ -386,116 +386,13 @@ export function TransferReviewActions(props: {
         <EyeOff className='size-4' />
         {t('Ignore')}
       </Button>
-      <Button
-        size='sm'
-        variant='ghost'
+      <AffiliateRescoreButton
+        rescoring={props.rescoring}
         disabled={props.rescoreDisabled}
-        onClick={props.onRescore}
-        aria-label={t('Re-score')}
-        title={t('Re-score')}
-      >
-        <RefreshCw
-          className={cn('size-4', props.rescoring && 'animate-spin')}
-        />
-      </Button>
+        onRescore={props.onRescore}
+      />
     </div>
   )
-}
-
-export function TransferRiskBadge(props: { item: AffiliateTransfer }) {
-  const { t } = useTranslation()
-  if (!props.item.risk_evaluated_time) {
-    return <span className='text-muted-foreground text-xs'>{t('Scoring')}</span>
-  }
-  const score = props.item.risk_score ?? 0
-  const meta = AFFILIATE_RISK_LEVEL_META[affiliateRiskLevel(score)]
-  return (
-    <Badge variant='outline' className={cn('font-normal', meta.className)}>
-      <span className='font-semibold tabular-nums'>{score}</span>
-      {t(meta.labelKey)}
-    </Badge>
-  )
-}
-
-export function TransferRiskEvidence(props: { item: AffiliateTransfer }) {
-  const { t } = useTranslation()
-  const risk = props.item.risk
-  if (!risk) return <span className='text-muted-foreground text-xs'>—</span>
-  const notes: string[] = [
-    risk.single_invitee
-      ? t('Only one paying invitee')
-      : t('{{n}} paying invitees', { n: risk.invitee_count }),
-  ]
-  if (risk.invitee_cluster_count > 0) {
-    notes.push(
-      t('{{n}} groups of invitees share IPs', {
-        n: risk.invitee_cluster_count,
-      })
-    )
-  }
-  if (risk.suspicious_commission_cents > 0) {
-    notes.push(
-      t('Suspicious commission {{amount}}', {
-        amount: formatCents(risk.suspicious_commission_cents),
-      })
-    )
-  }
-  return (
-    <div className='space-y-1.5 text-xs'>
-      <p className='text-muted-foreground'>{notes.join(' · ')}</p>
-      {risk.pairs.slice(0, SHOWN_PAIRS).map((pair) => (
-        <RiskPairLine key={pair.invitee_id} pair={pair} />
-      ))}
-      {risk.pairs.length > SHOWN_PAIRS ? (
-        <p className='text-muted-foreground'>
-          {t('{{n}} more invitees with signals', {
-            n: risk.pairs.length - SHOWN_PAIRS,
-          })}
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
-function RiskPairLine(props: { pair: AffiliateRiskPair }) {
-  const { t } = useTranslation()
-  const pair = props.pair
-  const signals = pair.signals.map((signal) => {
-    if (signal === 'shared_ip' && pair.shared_ip) {
-      return `${t(AFFILIATE_RISK_SIGNAL_LABEL_KEYS[signal])} ${pair.shared_ip}`
-    }
-    if (signal === 'registered_within_day') {
-      return t('Registered {{gap}} apart', {
-        gap: formatRegistrationGap(pair.registration_gap_seconds, t),
-      })
-    }
-    return t(AFFILIATE_RISK_SIGNAL_LABEL_KEYS[signal])
-  })
-  return (
-    <div className='flex flex-wrap items-baseline gap-x-1.5'>
-      <span className='font-medium'>
-        {pair.invitee_username || `#${pair.invitee_id}`}
-      </span>
-      <span className='text-muted-foreground font-mono'>
-        #{pair.invitee_id}
-      </span>
-      <span className='font-semibold tabular-nums'>+{pair.score}</span>
-      <span className='text-muted-foreground'>
-        {signals.join(' · ')} · {formatCents(pair.commission_cents)}
-      </span>
-    </div>
-  )
-}
-
-function formatRegistrationGap(
-  seconds: number,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string {
-  const gap = Math.abs(seconds)
-  if (gap < 3600) {
-    return t('{{n}} min', { n: Math.max(1, Math.round(gap / 60)) })
-  }
-  return t('{{n}} h', { n: Math.round(gap / 3600) })
 }
 
 function ReviewSkeletonRows() {

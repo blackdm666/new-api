@@ -193,6 +193,13 @@ type AffiliateUpgradeCandidate struct {
 	EligibleByTopUpAmount     bool   `json:"eligible_by_top_up_amount"`
 	NextGroup                 string `json:"next_group"`
 	NextRateBasisPoints       int    `json:"next_rate_basis_points"`
+	// TopInviteeTopUpAmountCents is the effective top-up amount of the single
+	// largest invitee, which shows whether one account carries the upgrade.
+	TopInviteeTopUpAmountCents int64 `json:"top_invitee_top_up_amount_cents"`
+	// The promoter's stored self-referral score, when they have been scored.
+	RiskScore         int                  `json:"risk_score,omitempty"`
+	RiskEvaluatedTime int64                `json:"risk_evaluated_time,omitempty"`
+	Risk              *AffiliateRiskDetail `json:"risk,omitempty"`
 }
 
 type AffiliateUpgradeTarget struct {
@@ -1181,6 +1188,16 @@ func ListAffiliateUpgradeCandidates(pageInfo *common.PageInfo) ([]*AffiliateUpgr
 		if err != nil {
 			return nil, 0, err
 		}
+		var topInviteeCents int64
+		if err := DB.Model(&AffiliateCommission{}).
+			Select("COALESCE(SUM(top_up_amount_cents), 0) AS cents").
+			Where("inviter_id = ? AND status IN (?, ?, ?)", user.Id, AffiliateCommissionStatusPending, AffiliateCommissionStatusApproved, AffiliateCommissionStatusLimitReached).
+			Group("invitee_id").
+			Order("cents DESC").
+			Limit(1).
+			Scan(&topInviteeCents).Error; err != nil {
+			return nil, 0, err
+		}
 		rows = append(rows, &AffiliateUpgradeCandidate{
 			InviterId: user.Id, Username: user.Username, DisplayName: user.DisplayName,
 			Remark:       user.Remark,
@@ -1191,7 +1208,22 @@ func ListAffiliateUpgradeCandidates(pageInfo *common.PageInfo) ([]*AffiliateUpgr
 			EligibleByTopUpAmount:     metrics.EffectiveTopUpAmountCents >= target.TopUpAmountThresholdCents,
 			NextGroup:                 target.Group,
 			NextRateBasisPoints:       target.RateBasisPoints,
+
+			TopInviteeTopUpAmountCents: topInviteeCents,
 		})
+	}
+	inviterIds := make([]int, 0, len(rows))
+	for _, row := range rows {
+		inviterIds = append(inviterIds, row.InviterId)
+	}
+	risks, err := GetAffiliateInviterRisks(inviterIds)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, row := range rows {
+		if risk := risks[row.InviterId]; risk != nil {
+			row.RiskScore, row.RiskEvaluatedTime, row.Risk = risk.Score, risk.EvaluatedTime, risk.Risk
+		}
 	}
 	return rows, total, nil
 }
