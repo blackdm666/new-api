@@ -103,6 +103,30 @@ func reviewAffiliateTransfer(c *gin.Context, approve bool) {
 	common.ApiSuccess(c, gin.H{"updated": true})
 }
 
+// IgnoreAffiliateTransfer sets a pending transfer aside without settling it
+// and without notifying the user; the amount stays frozen.
+func IgnoreAffiliateTransfer(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidId)
+		return
+	}
+	payload := affiliateCommissionActionPayload{}
+	_ = c.ShouldBindJSON(&payload)
+	transfer, err := model.IgnoreAffiliateTransfer(id, c.GetInt("id"), payload.Reason)
+	if affiliateTransferError(c, err) {
+		return
+	}
+	recordManageAudit(c, "affiliate.transfer.ignore", map[string]any{
+		"transfer_id":  id,
+		"user_id":      transfer.UserId,
+		"amount_cents": transfer.AmountCents,
+		"risk_score":   transfer.RiskScore,
+		"note":         strings.TrimSpace(payload.Reason),
+	})
+	common.ApiSuccess(c, gin.H{"updated": true})
+}
+
 func RefreshAffiliateTransferRisk(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
@@ -131,8 +155,12 @@ func affiliateTransferError(c *gin.Context, err error) bool {
 		common.ApiErrorT(c, "This balance transfer does not belong to you")
 	case errors.Is(err, model.ErrAffiliateTransferStatusInvalid):
 		common.ApiErrorT(c, "This balance transfer has already been processed")
+	case errors.Is(err, model.ErrAffiliateTransferCancelClosed):
+		common.ApiErrorT(c, "This balance transfer is already under review and can no longer be cancelled")
 	case errors.Is(err, model.ErrAffiliateTransferRejectionReasonRequired):
 		common.ApiErrorT(c, "Please enter a rejection reason")
+	case errors.Is(err, model.ErrAffiliateReviewNoteTooLong):
+		common.ApiErrorT(c, "The note cannot exceed 255 characters")
 	case errors.Is(err, model.ErrWalletQuotaLimitExceeded):
 		common.ApiErrorT(c, "The API balance would exceed the wallet limit")
 	default:
@@ -155,6 +183,11 @@ type affiliateSettingsPayload struct {
 
 type affiliateUpgradeApprovalPayload struct {
 	NextGroup string `json:"next_group"`
+}
+
+type affiliateUpgradeIgnorePayload struct {
+	NextGroup string `json:"next_group"`
+	Reason    string `json:"reason"`
 }
 
 type affiliatePayoutCreatePayload struct {
@@ -217,7 +250,8 @@ func GetAffiliateInviteeStats(c *gin.Context) {
 func GetAffiliateTransfers(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.ListAffiliateTransfers(model.AffiliateTransferQueryOptions{
-		UserId: c.GetInt("id"),
+		UserId:                  c.GetInt("id"),
+		PresentIgnoredAsPending: true,
 	}, pageInfo)
 	if err != nil {
 		common.ApiError(c, err)
@@ -800,6 +834,39 @@ func ApproveAdminAffiliateUpgrade(c *gin.Context) {
 	recordManageAudit(c, "affiliate.promoter.upgrade", map[string]interface{}{"inviter_id": inviterId, "group": approvedGroup})
 	service.QueueAffiliateUpgradeApproved(inviterId, approvedGroup)
 	common.ApiSuccess(c, gin.H{"updated": true, "group": approvedGroup})
+}
+
+// IgnoreAdminAffiliateUpgrade removes a promoter from the upgrade review queue
+// without upgrading them and without notifying them.
+func IgnoreAdminAffiliateUpgrade(c *gin.Context) {
+	inviterId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || inviterId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidId)
+		return
+	}
+	payload := affiliateUpgradeIgnorePayload{}
+	if err := common.DecodeJson(c.Request.Body, &payload); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	err = model.IgnoreAffiliateUpgrade(inviterId, payload.NextGroup, c.GetInt("id"), payload.Reason)
+	switch {
+	case errors.Is(err, model.ErrAffiliateUpgradeNotEligible):
+		common.ApiErrorI18n(c, i18n.MsgAffiliateUpgradeNotEligible)
+		return
+	case errors.Is(err, model.ErrAffiliateReviewNoteTooLong):
+		common.ApiErrorT(c, "The note cannot exceed 255 characters")
+		return
+	case err != nil:
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAudit(c, "affiliate.promoter.upgrade.ignore", map[string]any{
+		"inviter_id": inviterId,
+		"group":      strings.TrimSpace(payload.NextGroup),
+		"note":       strings.TrimSpace(payload.Reason),
+	})
+	common.ApiSuccess(c, gin.H{"updated": true})
 }
 
 func GetFailedAffiliateUpgradeNotices(c *gin.Context) {

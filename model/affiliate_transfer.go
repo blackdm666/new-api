@@ -14,6 +14,12 @@ const (
 	AffiliateTransferStatusApproved  = 2
 	AffiliateTransferStatusRejected  = 3
 	AffiliateTransferStatusCancelled = 4
+	// AffiliateTransferStatusIgnored marks a transfer an administrator set
+	// aside without approving or rejecting it. The amount stays frozen: it is
+	// neither credited to the API balance nor returned to the available
+	// commission, so it cannot be submitted again. The user is not notified and
+	// the user-facing API keeps presenting the transfer as pending review.
+	AffiliateTransferStatusIgnored = 5
 
 	// AffiliateTransferAutoApproveOptionKey decides whether converting
 	// commission to API balance is credited at once or waits for an
@@ -30,7 +36,13 @@ var (
 	ErrAffiliateTransferStatusInvalid           = errors.New("affiliate transfer status invalid")
 	ErrAffiliateTransferForbidden               = errors.New("affiliate transfer does not belong to the user")
 	ErrAffiliateTransferRejectionReasonRequired = errors.New("affiliate transfer rejection reason is required")
+	ErrAffiliateReviewNoteTooLong               = errors.New("affiliate review note is too long")
+	ErrAffiliateTransferCancelClosed            = errors.New("affiliate transfer can no longer be cancelled")
 )
+
+// affiliateReviewNoteMaxRunes bounds the note an administrator leaves when
+// setting a transfer or an upgrade aside; it fits the varchar(255) columns.
+const affiliateReviewNoteMaxRunes = 255
 
 // AffiliateTransfer is the audit record for commission converted to API
 // balance. It is intentionally separate from top-up orders because this
@@ -66,6 +78,9 @@ type AffiliateTransferQueryOptions struct {
 	UserId              int
 	Status              int
 	Keyword             string
+	// PresentIgnoredAsPending lists ignored transfers under the pending
+	// status, for user-facing views that must not reveal a silent ignore.
+	PresentIgnoredAsPending bool
 }
 
 func affiliateTransferAutoApprove() bool {
@@ -212,7 +227,10 @@ func ListAffiliateTransfers(options AffiliateTransferQueryOptions, pageInfo *com
 	if options.UserId > 0 {
 		query = query.Where("affiliate_transfers.user_id = ?", options.UserId)
 	}
-	if options.Status > 0 {
+	switch {
+	case options.PresentIgnoredAsPending && (options.Status == AffiliateTransferStatusPending || options.Status == AffiliateTransferStatusIgnored):
+		query = query.Where("affiliate_transfers.status IN (?, ?)", AffiliateTransferStatusPending, AffiliateTransferStatusIgnored)
+	case options.Status > 0:
 		query = query.Where("affiliate_transfers.status = ?", options.Status)
 	}
 	if keyword := strings.TrimSpace(options.Keyword); keyword != "" {
@@ -242,6 +260,12 @@ func ListAffiliateTransfers(options AffiliateTransferQueryOptions, pageInfo *com
 		return nil, 0, err
 	}
 	for _, record := range records {
+		if options.PresentIgnoredAsPending && record.Status == AffiliateTransferStatusIgnored {
+			record.Status = AffiliateTransferStatusPending
+			record.OperatorId = 0
+			record.ReviewedTime = 0
+			record.RejectReason = ""
+		}
 		// Risk evidence names other accounts and IPs, so only reviewers get it.
 		if !options.IncludeAdminRemarks {
 			record.RiskScore = 0
@@ -351,6 +375,41 @@ func ReviewAffiliateTransfer(id int, operatorId int, approve bool, reason string
 	return transfer, nil
 }
 
+// IgnoreAffiliateTransfer sets a pending transfer aside without settling it.
+// The amount stays in FrozenCents: it is not credited to the API balance and
+// not returned to the available commission. No user notification is sent for
+// this transition.
+func IgnoreAffiliateTransfer(id int, operatorId int, note string) (*AffiliateTransfer, error) {
+	note = strings.TrimSpace(note)
+	if len([]rune(note)) > affiliateReviewNoteMaxRunes {
+		return nil, ErrAffiliateReviewNoteTooLong
+	}
+	transfer := &AffiliateTransfer{}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		locked, err := lockAffiliateTransfer(tx, id)
+		if err != nil {
+			return err
+		}
+		if locked.Status != AffiliateTransferStatusPending {
+			return ErrAffiliateTransferStatusInvalid
+		}
+		if err := tx.Model(locked).Updates(map[string]any{
+			"status":        AffiliateTransferStatusIgnored,
+			"operator_id":   operatorId,
+			"reviewed_time": common.GetTimestamp(),
+			"reject_reason": note,
+		}).Error; err != nil {
+			return err
+		}
+		*transfer = *locked
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return transfer, nil
+}
+
 // CancelAffiliateTransfer lets the requester withdraw a transfer that is still
 // waiting for review.
 func CancelAffiliateTransfer(id int, userId int) error {
@@ -361,6 +420,11 @@ func CancelAffiliateTransfer(id int, userId int) error {
 		}
 		if transfer.UserId != userId {
 			return ErrAffiliateTransferForbidden
+		}
+		if transfer.Status == AffiliateTransferStatusIgnored {
+			// The requester still sees this transfer as pending review, so the
+			// refusal must not say that it has been processed.
+			return ErrAffiliateTransferCancelClosed
 		}
 		if transfer.Status != AffiliateTransferStatusPending {
 			return ErrAffiliateTransferStatusInvalid
@@ -380,11 +444,16 @@ type AffiliateTransferPendingSummary struct {
 	Cents int64 `json:"cents"`
 }
 
+// GetAffiliateTransferPendingSummary totals the transfers awaiting review. The
+// administrator queue (userId 0) counts pending transfers only; a requester's
+// own total also covers ignored transfers, which they keep seeing as pending.
 func GetAffiliateTransferPendingSummary(userId int) (AffiliateTransferPendingSummary, error) {
 	summary := AffiliateTransferPendingSummary{}
-	query := DB.Model(&AffiliateTransfer{}).Where("status = ?", AffiliateTransferStatusPending)
+	query := DB.Model(&AffiliateTransfer{})
 	if userId > 0 {
-		query = query.Where("user_id = ?", userId)
+		query = query.Where("user_id = ? AND status IN (?, ?)", userId, AffiliateTransferStatusPending, AffiliateTransferStatusIgnored)
+	} else {
+		query = query.Where("status = ?", AffiliateTransferStatusPending)
 	}
 	err := query.Select("COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS cents").Scan(&summary).Error
 	return summary, err

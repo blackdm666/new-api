@@ -26,7 +26,7 @@ const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
-const { TransferRiskBadge, TransferRiskEvidence } =
+const { TransferReviewActions, TransferRiskBadge, TransferRiskEvidence } =
   await import('../../transfer-review-admin')
 const { affiliateRiskLevel } = await import('../../lib')
 
@@ -128,5 +128,70 @@ describe('balance transfer review', () => {
     assert.match(evidence.text, /Registered 6 min apart/)
     assert.match(evidence.text, /Similar username or email/)
     await evidence.cleanup()
+  })
+
+  test('offers approve, reject and ignore, and reports the chosen decision', async () => {
+    const actions: string[] = []
+    let rescored = 0
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TransferReviewActions
+            rescoring={false}
+            rescoreDisabled={false}
+            onAction={(action) => actions.push(action)}
+            onRescore={() => {
+              rescored += 1
+            }}
+          />
+        </I18nextProvider>
+      )
+    })
+    const button = (label: string) => {
+      const found = [...container.querySelectorAll('button')].find(
+        (item) =>
+          item.textContent === label ||
+          item.getAttribute('aria-label') === label
+      )
+      assert.ok(found instanceof HTMLButtonElement, label)
+      return found
+    }
+
+    await act(async () => button('Ignore').click())
+    await act(async () => button('Reject').click())
+    await act(async () => button('Approve').click())
+    await act(async () => button('Re-score').click())
+
+    assert.deepEqual(actions, ['ignore', 'reject', 'approve'])
+    assert.equal(rescored, 1)
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('disables only re-scoring while another row is being re-scored', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TransferReviewActions
+            rescoring={false}
+            rescoreDisabled
+            onAction={() => {}}
+            onRescore={() => {}}
+          />
+        </I18nextProvider>
+      )
+    })
+    const disabled = [...container.querySelectorAll('button')]
+      .filter((item) => item.disabled)
+      .map((item) => item.getAttribute('aria-label'))
+    assert.deepEqual(disabled, ['Re-score'])
+    await act(async () => root.unmount())
+    container.remove()
   })
 })

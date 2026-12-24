@@ -189,6 +189,19 @@ export async function rejectAffiliateTransfer(
   unwrap(response.data)
 }
 
+// Ignoring a transfer keeps its amount frozen without crediting or returning
+// it, and without notifying the user.
+export async function ignoreAffiliateTransfer(
+  id: number,
+  reason: string
+): Promise<void> {
+  const response = await api.post<ApiResponse<unknown>>(
+    `/api/affiliate/admin/transfers/${id}/ignore`,
+    { reason }
+  )
+  unwrap(response.data)
+}
+
 export async function refreshAffiliateTransferRisk(id: number): Promise<void> {
   const response = await api.post<ApiResponse<unknown>>(
     `/api/affiliate/admin/transfers/${id}/risk`
@@ -254,6 +267,20 @@ export async function approveAffiliateUpgrade(
   const response = await api.post<ApiResponse<unknown>>(
     `/api/affiliate/admin/upgrade-candidates/${inviterId}/approve`,
     { next_group: nextGroup }
+  )
+  unwrap(response.data)
+}
+
+// Ignoring removes the promoter from the review queue for that tier without
+// upgrading or notifying them.
+export async function ignoreAffiliateUpgrade(
+  inviterId: number,
+  nextGroup: string,
+  reason: string
+): Promise<void> {
+  const response = await api.post<ApiResponse<unknown>>(
+    `/api/affiliate/admin/upgrade-candidates/${inviterId}/ignore`,
+    { next_group: nextGroup, reason }
   )
   unwrap(response.data)
 }

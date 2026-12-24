@@ -172,9 +172,10 @@ func backfillAffiliateAccounts() error {
 			if tx.Migrator().HasTable(&AffiliateTransfer{}) {
 				transferQuery := tx.Model(&AffiliateTransfer{}).Where("user_id = ?", userId)
 				if tx.Migrator().HasColumn(&AffiliateTransfer{}, "Status") {
-					transferQuery = transferQuery.Where("status IN (?, ?)", AffiliateTransferStatusApproved, AffiliateTransferStatusPending)
+					// An ignored transfer keeps its amount frozen, like a pending one.
+					transferQuery = transferQuery.Where("status IN (?, ?, ?)", AffiliateTransferStatusApproved, AffiliateTransferStatusPending, AffiliateTransferStatusIgnored)
 					if err := tx.Model(&AffiliateTransfer{}).
-						Where("user_id = ? AND status = ?", userId, AffiliateTransferStatusPending).
+						Where("user_id = ? AND status IN (?, ?)", userId, AffiliateTransferStatusPending, AffiliateTransferStatusIgnored).
 						Select("COALESCE(SUM(amount_cents), 0)").
 						Scan(&pendingTransfer).Error; err != nil {
 						return err
@@ -188,13 +189,13 @@ func backfillAffiliateAccounts() error {
 			var frozen int64
 			if tx.Migrator().HasTable(&AffiliatePayout{}) {
 				if err := tx.Model(&AffiliatePayout{}).
-					Where("user_id = ? AND status IN (?, ?, ?, ?)", userId, AffiliatePayoutStatusPending, AffiliatePayoutStatusApproved, AffiliatePayoutStatusPaid, AffiliatePayoutStatusProcessing).
+					Where("user_id = ? AND status IN (?, ?, ?, ?, ?)", userId, AffiliatePayoutStatusPending, AffiliatePayoutStatusApproved, AffiliatePayoutStatusPaid, AffiliatePayoutStatusProcessing, AffiliatePayoutStatusClosed).
 					Select("COALESCE(SUM(amount_cents), 0)").
 					Scan(&paidOrReserved).Error; err != nil {
 					return err
 				}
 				if err := tx.Model(&AffiliatePayout{}).
-					Where("user_id = ? AND status IN (?, ?, ?)", userId, AffiliatePayoutStatusPending, AffiliatePayoutStatusApproved, AffiliatePayoutStatusProcessing).
+					Where("user_id = ? AND status IN (?, ?, ?, ?)", userId, AffiliatePayoutStatusPending, AffiliatePayoutStatusApproved, AffiliatePayoutStatusProcessing, AffiliatePayoutStatusClosed).
 					Select("COALESCE(SUM(amount_cents), 0)").
 					Scan(&frozen).Error; err != nil {
 					return err

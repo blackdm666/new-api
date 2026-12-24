@@ -104,6 +104,10 @@ export const AFFILIATE_TRANSFER_STATUS_META: Record<
     labelKey: 'Cancelled',
     className: 'border-muted-foreground/30 bg-muted text-muted-foreground',
   },
+  [AFFILIATE_TRANSFER_STATUS.IGNORED]: {
+    labelKey: 'Ignored',
+    className: 'border-slate-500/40 bg-slate-500/10 text-slate-600',
+  },
 }
 
 /** Score thresholds agreed for the self-referral review queue. */

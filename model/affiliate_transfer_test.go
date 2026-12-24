@@ -1,12 +1,19 @@
 package model
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func TestAffiliateTransferIsAtomicIdempotentAndAuditable(t *testing.T) {
@@ -288,5 +295,178 @@ func TestAffiliateRiskNameSimilarity(t *testing.T) {
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.similar, affiliateRiskNamesSimilar(affiliateRiskNameTokens(tc.inviter), affiliateRiskNameTokens(tc.invitee)), "%s / %s", tc.inviter.Username, tc.invitee.Username)
+	}
+}
+
+// TestAffiliateReviewIgnoreDatabaseMatrix covers the two review actions that
+// neither approve nor reject, on every supported database: an ignored transfer
+// keeps its amount frozen and stays pending for the requester, and an ignored
+// promoter leaves the upgrade queue for that tier only.
+func TestAffiliateReviewIgnoreDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			kind := common.DatabaseTypeSQLite
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(filepath.Join(t.TempDir(), "review-ignore.db"))
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+				kind = common.DatabaseTypeMySQL
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+				kind = common.DatabaseTypePostgreSQL
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			oldDB, oldLog := DB, LOG_DB
+			oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			DB, LOG_DB = db, db
+			common.SetDatabaseTypes(kind, kind)
+			initCol()
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() {
+				DB, LOG_DB = oldDB, oldLog
+				common.SetDatabaseTypes(oldMain, oldLogType)
+				initCol()
+				_ = sqlDB.Close()
+			})
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliatePayout{}, &AffiliateTransfer{}))
+			}
+			for _, table := range []any{&AffiliateTransfer{}, &AffiliatePayout{}, &AffiliateUpgradeIgnore{}, &AffiliateUpgradeNotice{}, &AffiliateCommission{}, &AffiliateAccount{}, &User{}} {
+				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
+			}
+			originalQuotaPerUnit := common.QuotaPerUnit
+			common.QuotaPerUnit = 500_000
+			t.Cleanup(func() { common.QuotaPerUnit = originalQuotaPerUnit })
+			enableAffiliateForTest(t)
+			setAffiliateOptionForTest(t, AffiliateTransferAutoApproveOptionKey, "false")
+			setAffiliateOptionForTest(t, AffiliateUpgradeInviteesThresholdOptionKey, "1")
+			setAffiliateOptionForTest(t, AffiliateGoldUpgradeInviteesThresholdOptionKey, "2")
+			page := &common.PageInfo{Page: 1, PageSize: 10}
+
+			promoter := &User{Username: "ignore-promoter-" + dialect, AffCode: "ignore-promoter-" + dialect, Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(promoter).Error)
+			require.NoError(t, db.Create(&AffiliateAccount{UserId: promoter.Id, AvailableCents: 1_000, LifetimeEarnedCents: 1_000}).Error)
+
+			ignored, err := promoter.TransferAffiliateCentsToQuotaWithRequestId(300, "ignore-transfer-1-"+dialect)
+			require.NoError(t, err)
+			waiting, err := promoter.TransferAffiliateCentsToQuotaWithRequestId(200, "ignore-transfer-2-"+dialect)
+			require.NoError(t, err)
+
+			_, err = IgnoreAffiliateTransfer(ignored.Id, 99, strings.Repeat("长", 256))
+			assert.ErrorIs(t, err, ErrAffiliateReviewNoteTooLong)
+			stored, err := IgnoreAffiliateTransfer(ignored.Id, 99, " self referral ")
+			require.NoError(t, err)
+			assert.Equal(t, promoter.Id, stored.UserId)
+			_, err = IgnoreAffiliateTransfer(ignored.Id, 99, "")
+			assert.ErrorIs(t, err, ErrAffiliateTransferStatusInvalid)
+			_, err = ReviewAffiliateTransfer(ignored.Id, 99, true, "")
+			assert.ErrorIs(t, err, ErrAffiliateTransferStatusInvalid)
+			_, err = ReviewAffiliateTransfer(ignored.Id, 99, false, "late rejection")
+			assert.ErrorIs(t, err, ErrAffiliateTransferStatusInvalid)
+			// The requester sees the transfer as pending, so the refusal to cancel
+			// does not claim that it was processed.
+			assert.ErrorIs(t, CancelAffiliateTransfer(ignored.Id, promoter.Id), ErrAffiliateTransferCancelClosed)
+
+			// The ignored amount stays frozen: not credited, not returned.
+			account, err := GetAffiliateAccount(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, int64(500), account.AvailableCents)
+			assert.Equal(t, int64(500), account.FrozenCents)
+			fresh, err := GetUserById(promoter.Id, false)
+			require.NoError(t, err)
+			assert.Zero(t, fresh.Quota)
+
+			adminQueue, err := GetAffiliateTransferPendingSummary(0)
+			require.NoError(t, err)
+			assert.Equal(t, AffiliateTransferPendingSummary{Count: 1, Cents: 200}, adminQueue)
+			ownPending, err := GetAffiliateTransferPendingSummary(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, AffiliateTransferPendingSummary{Count: 2, Cents: 500}, ownPending)
+
+			adminPending, _, err := ListAffiliateTransfers(AffiliateTransferQueryOptions{IncludeAdminRemarks: true, Status: AffiliateTransferStatusPending}, page)
+			require.NoError(t, err)
+			require.Len(t, adminPending, 1)
+			assert.Equal(t, waiting.Id, adminPending[0].Id)
+			adminIgnored, _, err := ListAffiliateTransfers(AffiliateTransferQueryOptions{IncludeAdminRemarks: true, Status: AffiliateTransferStatusIgnored}, page)
+			require.NoError(t, err)
+			require.Len(t, adminIgnored, 1)
+			assert.Equal(t, AffiliateTransferStatusIgnored, adminIgnored[0].Status)
+			assert.Equal(t, "self referral", adminIgnored[0].RejectReason)
+			assert.Equal(t, 99, adminIgnored[0].OperatorId)
+			assert.Positive(t, adminIgnored[0].ReviewedTime)
+
+			ownRows, ownTotal, err := ListAffiliateTransfers(AffiliateTransferQueryOptions{UserId: promoter.Id, Status: AffiliateTransferStatusPending, PresentIgnoredAsPending: true}, page)
+			require.NoError(t, err)
+			assert.Equal(t, int64(2), ownTotal)
+			for _, row := range ownRows {
+				assert.Equal(t, AffiliateTransferStatusPending, row.Status)
+				assert.Empty(t, row.RejectReason)
+				assert.Zero(t, row.ReviewedTime)
+				assert.Zero(t, row.OperatorId)
+			}
+
+			// One paying invitee reaches the advanced threshold set above.
+			require.NoError(t, db.Create(&AffiliateCommission{InviterId: promoter.Id, InviteeId: 9_001, TopUpId: 9_001, TradeNo: "ignore-upgrade-1", Status: AffiliateCommissionStatusApproved, TopUpAmountCents: 1_000}).Error)
+			candidates, total, err := ListAffiliateUpgradeCandidates(page)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), total)
+			assert.Equal(t, AffiliatePromoterGroupAdvanced, candidates[0].NextGroup)
+
+			assert.ErrorIs(t, IgnoreAffiliateUpgrade(promoter.Id, AffiliatePromoterGroupGold, 99, ""), ErrAffiliateUpgradeNotEligible)
+			assert.ErrorIs(t, IgnoreAffiliateUpgrade(promoter.Id, AffiliatePromoterGroupAdvanced, 99, strings.Repeat("长", 256)), ErrAffiliateReviewNoteTooLong)
+			bystander := &User{Username: "ignore-bystander-" + dialect, AffCode: "ignore-bystander-" + dialect, Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(bystander).Error)
+			assert.ErrorIs(t, IgnoreAffiliateUpgrade(bystander.Id, AffiliatePromoterGroupAdvanced, 99, ""), ErrAffiliateUpgradeNotEligible)
+
+			require.NoError(t, IgnoreAffiliateUpgrade(promoter.Id, AffiliatePromoterGroupAdvanced, 99, " single alt account "))
+			require.NoError(t, IgnoreAffiliateUpgrade(promoter.Id, AffiliatePromoterGroupAdvanced, 98, "repeat click"))
+			ignores := []AffiliateUpgradeIgnore{}
+			require.NoError(t, db.Find(&ignores).Error)
+			require.Len(t, ignores, 1)
+			assert.Equal(t, AffiliatePromoterGroupAdvanced, ignores[0].TargetGroup)
+			assert.Equal(t, "single alt account", ignores[0].Note)
+			assert.Equal(t, 99, ignores[0].OperatorId)
+
+			_, total, err = ListAffiliateUpgradeCandidates(page)
+			require.NoError(t, err)
+			assert.Zero(t, total)
+			fresh, err = GetUserById(promoter.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, AffiliatePromoterGroupDefault, fresh.Group)
+
+			// The ignore is per tier: once the promoter qualifies for the next
+			// tier, they are listed for review again.
+			require.NoError(t, db.Model(&User{}).Where("id = ?", promoter.Id).Update("group", AffiliatePromoterGroupAdvanced).Error)
+			require.NoError(t, db.Create(&AffiliateCommission{InviterId: promoter.Id, InviteeId: 9_002, TopUpId: 9_002, TradeNo: "ignore-upgrade-2", Status: AffiliateCommissionStatusApproved, TopUpAmountCents: 1_000}).Error)
+			candidates, total, err = ListAffiliateUpgradeCandidates(page)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), total)
+			assert.Equal(t, AffiliatePromoterGroupGold, candidates[0].NextGroup)
+
+			// Rebuilding a lost ledger row keeps the ignored transfer and a closed
+			// payout frozen instead of handing the amounts back.
+			require.NoError(t, db.Create(&AffiliatePayout{UserId: promoter.Id, RequestId: "ignore-closed-payout-" + dialect, AmountCents: 100, Status: AffiliatePayoutStatusClosed, AccountName: "test"}).Error)
+			require.NoError(t, db.Model(&AffiliateCommission{}).Where("trade_no = ?", "ignore-upgrade-1").Update("commission_cents", 1_000).Error)
+			require.NoError(t, db.Where("user_id = ?", promoter.Id).Delete(&AffiliateAccount{}).Error)
+			require.NoError(t, backfillAffiliateAccounts())
+			account, err = GetAffiliateAccount(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, int64(400), account.AvailableCents)
+			assert.Equal(t, int64(600), account.FrozenCents)
+			assert.Equal(t, int64(1_000), account.LifetimeEarnedCents)
+		})
 	}
 }

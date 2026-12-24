@@ -21,7 +21,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Check, RefreshCw, Search, X } from 'lucide-react'
+import { Check, EyeOff, RefreshCw, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -50,6 +50,7 @@ import { AdminUserIdentity } from './admin-user-identity'
 import {
   approveAffiliateTransfer,
   fetchAdminAffiliateTransfers,
+  ignoreAffiliateTransfer,
   refreshAffiliateTransferRisk,
   rejectAffiliateTransfer,
 } from './api'
@@ -68,6 +69,8 @@ import {
 const PAGE_SIZE = 10
 const SHOWN_PAIRS = 3
 
+export type TransferReviewAction = 'approve' | 'reject' | 'ignore'
+
 /**
  * Review queue for commission-to-balance transfers. Each row carries the
  * requester's self-referral score so the reviewer can decide at a glance.
@@ -79,10 +82,10 @@ export function AffiliateTransferReview() {
   const [keyword, setKeyword] = useState('')
   const [reviewTarget, setReviewTarget] = useState<{
     item: AffiliateTransfer
-    approve: boolean
+    action: TransferReviewAction
   } | null>(null)
   const [reviewing, setReviewing] = useState(false)
-  const [rejectReason, setRejectReason] = useState('')
+  const [reviewNote, setReviewNote] = useState('')
   const [rescoringId, setRescoringId] = useState<number | null>(null)
   const debouncedKeyword = useDebounce(keyword, 300)
   const params = useMemo(
@@ -105,24 +108,56 @@ export function AffiliateTransferReview() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const items = query.data?.items ?? []
 
-  const review = async (item: AffiliateTransfer, approve: boolean) => {
+  const review = async (
+    item: AffiliateTransfer,
+    action: TransferReviewAction
+  ) => {
     setReviewing(true)
     try {
-      if (approve) {
+      if (action === 'approve') {
         await approveAffiliateTransfer(item.id)
         toast.success(t('Balance transfer approved'))
-      } else {
-        await rejectAffiliateTransfer(item.id, rejectReason.trim())
+      } else if (action === 'reject') {
+        await rejectAffiliateTransfer(item.id, reviewNote.trim())
         toast.success(t('Balance transfer rejected'))
+      } else {
+        await ignoreAffiliateTransfer(item.id, reviewNote.trim())
+        toast.success(t('Balance transfer ignored'))
       }
       await queryClient.invalidateQueries({ queryKey: ['admin-affiliate'] })
       setReviewTarget(null)
-      setRejectReason('')
+      setReviewNote('')
     } catch (error) {
       toast.error(getUserFacingErrorMessage(error))
     } finally {
       setReviewing(false)
     }
+  }
+
+  const reviewAmount = {
+    amount: formatCents(reviewTarget?.item.amount_cents),
+    user: reviewTarget?.item.username || `#${reviewTarget?.item.user_id}`,
+  }
+  let dialogTitle = t('Approve balance transfer')
+  let dialogDesc = t(
+    '{{amount}} will be added to the API balance of {{user}}.',
+    reviewAmount
+  )
+  let dialogConfirmText = t('Approve')
+  if (reviewTarget?.action === 'reject') {
+    dialogTitle = t('Reject balance transfer')
+    dialogDesc = t(
+      '{{amount}} will be returned to the available commission of {{user}}.',
+      reviewAmount
+    )
+    dialogConfirmText = t('Reject')
+  } else if (reviewTarget?.action === 'ignore') {
+    dialogTitle = t('Ignore balance transfer')
+    dialogDesc = t(
+      '{{amount}} of {{user}} stays frozen: it is not added to the API balance and not returned to the available commission. The user is not notified and keeps seeing this transfer as pending review.',
+      reviewAmount
+    )
+    dialogConfirmText = t('Ignore')
   }
 
   const rescore = async (id: number) => {
@@ -221,43 +256,15 @@ export function AffiliateTransferReview() {
                       {formatTimestampToDate(item.created_time)}
                     </TableCell>
                     <TableCell className='text-right'>
-                      <div className='flex justify-end gap-2'>
-                        <Button
-                          size='sm'
-                          onClick={() =>
-                            setReviewTarget({ item, approve: true })
-                          }
-                        >
-                          <Check className='size-4' />
-                          {t('Approve')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          onClick={() => {
-                            setRejectReason('')
-                            setReviewTarget({ item, approve: false })
-                          }}
-                        >
-                          <X className='size-4' />
-                          {t('Reject')}
-                        </Button>
-                        <Button
-                          size='sm'
-                          variant='ghost'
-                          disabled={rescoringId !== null}
-                          onClick={() => void rescore(item.id)}
-                          aria-label={t('Re-score')}
-                          title={t('Re-score')}
-                        >
-                          <RefreshCw
-                            className={cn(
-                              'size-4',
-                              rescoringId === item.id && 'animate-spin'
-                            )}
-                          />
-                        </Button>
-                      </div>
+                      <TransferReviewActions
+                        rescoring={rescoringId === item.id}
+                        rescoreDisabled={rescoringId !== null}
+                        onAction={(action) => {
+                          setReviewNote('')
+                          setReviewTarget({ item, action })
+                        }}
+                        onRescore={() => void rescore(item.id)}
+                      />
                     </TableCell>
                   </TableRow>
                 ))
@@ -296,53 +303,101 @@ export function AffiliateTransferReview() {
         onOpenChange={(open) => {
           if (!open && !reviewing) setReviewTarget(null)
         }}
-        title={
-          reviewTarget?.approve
-            ? t('Approve balance transfer')
-            : t('Reject balance transfer')
+        title={dialogTitle}
+        desc={reviewTarget ? dialogDesc : ''}
+        confirmText={dialogConfirmText}
+        destructive={
+          reviewTarget?.action === 'reject' || reviewTarget?.action === 'ignore'
         }
-        desc={
-          reviewTarget
-            ? t(
-                reviewTarget.approve
-                  ? '{{amount}} will be added to the API balance of {{user}}.'
-                  : '{{amount}} will be returned to the available commission of {{user}}.',
-                {
-                  amount: formatCents(reviewTarget.item.amount_cents),
-                  user:
-                    reviewTarget.item.username ||
-                    `#${reviewTarget.item.user_id}`,
-                }
-              )
-            : ''
-        }
-        confirmText={reviewTarget?.approve ? t('Approve') : t('Reject')}
-        destructive={reviewTarget?.approve === false}
         isLoading={reviewing}
         disabled={
-          reviewing || (reviewTarget?.approve === false && !rejectReason.trim())
+          reviewing || (reviewTarget?.action === 'reject' && !reviewNote.trim())
         }
         handleConfirm={() => {
           if (reviewTarget) {
-            void review(reviewTarget.item, reviewTarget.approve)
+            void review(reviewTarget.item, reviewTarget.action)
           }
         }}
       >
-        {reviewTarget?.approve === false ? (
+        {reviewTarget?.action === 'reject' ? (
           <div className='space-y-2'>
             <Label htmlFor='affiliate-transfer-reject-reason'>
               {t('Rejection reason')}
             </Label>
             <Textarea
               id='affiliate-transfer-reject-reason'
-              value={rejectReason}
-              onChange={(event) => setRejectReason(event.target.value)}
+              value={reviewNote}
+              onChange={(event) => setReviewNote(event.target.value)}
               maxLength={255}
               placeholder={t('Explain why this balance transfer was rejected')}
             />
           </div>
         ) : null}
+        {reviewTarget?.action === 'ignore' ? (
+          <div className='space-y-2'>
+            <Label htmlFor='affiliate-transfer-ignore-note'>
+              {t('Note (optional)')}
+            </Label>
+            <Textarea
+              id='affiliate-transfer-ignore-note'
+              value={reviewNote}
+              onChange={(event) => setReviewNote(event.target.value)}
+              maxLength={255}
+            />
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Customer service refers to this note when the user asks about the result.'
+              )}
+            </p>
+          </div>
+        ) : null}
       </ConfirmDialog>
+    </div>
+  )
+}
+
+/** Row actions of the review queue; every decision goes through a confirm dialog. */
+export function TransferReviewActions(props: {
+  rescoring: boolean
+  rescoreDisabled: boolean
+  onAction: (action: TransferReviewAction) => void
+  onRescore: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className='flex justify-end gap-2'>
+      <Button size='sm' onClick={() => props.onAction('approve')}>
+        <Check className='size-4' />
+        {t('Approve')}
+      </Button>
+      <Button
+        size='sm'
+        variant='outline'
+        onClick={() => props.onAction('reject')}
+      >
+        <X className='size-4' />
+        {t('Reject')}
+      </Button>
+      <Button
+        size='sm'
+        variant='outline'
+        onClick={() => props.onAction('ignore')}
+      >
+        <EyeOff className='size-4' />
+        {t('Ignore')}
+      </Button>
+      <Button
+        size='sm'
+        variant='ghost'
+        disabled={props.rescoreDisabled}
+        onClick={props.onRescore}
+        aria-label={t('Re-score')}
+        title={t('Re-score')}
+      >
+        <RefreshCw
+          className={cn('size-4', props.rescoring && 'animate-spin')}
+        />
+      </Button>
     </div>
   )
 }
