@@ -128,13 +128,21 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		if !hasOutput {
 			hasOutput = HasOpenAIStreamOutput(data)
 		}
-		if !hasOutput {
-			// Nothing was delivered yet, so an upstream error frame fails the
-			// request like an HTTP error instead of being billed as a reply.
-			if upstreamErr = openAIStreamFailure(info, data); upstreamErr != nil {
-				sr.Stop(upstreamErr)
-				return
+		// An upstream error frame that fails the request ends the stream here, so
+		// it is refunded like an HTTP error instead of being billed as a reply.
+		// After output that is a rejection upstream did not meter: when the
+		// frame before it reports usage, the reply settles on that usage.
+		if failure := openAIStreamFailure(info, data, hasOutput); failure != nil && (!hasOutput || completeStreamUsage(lastStreamData) == nil) {
+			if hasOutput && info.SendResponseCount > 0 {
+				// The client is already reading the reply, so it gets the chunk
+				// still held back before the error closes the stream.
+				if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
+					common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
+				}
 			}
+			upstreamErr = failure
+			sr.Stop(upstreamErr)
+			return
 		}
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
@@ -174,15 +182,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	// 部分兼容网关把完整的累计usage附在倒数第二个事件上，随后发送一个空的最后事件。
 	// 仅当最后一个事件没有有效usage时，回退到倒数第二个事件的完整快照。
 	usageFrame := lastStreamData
-	if !containStreamUsage && secondLastStreamData != "" {
-		var streamResp struct {
-			Usage *dto.Usage `json:"usage"`
-		}
-		err := common.Unmarshal([]byte(secondLastStreamData), &streamResp)
-		if err == nil && streamResp.Usage != nil &&
-			streamResp.Usage.PromptTokens > 0 &&
-			(streamResp.Usage.CompletionTokens > 0 || streamResp.Usage.TotalTokens > 0) {
-			usage = dto.MergeUsageNonZero(usage, streamResp.Usage)
+	if !containStreamUsage {
+		if complete := completeStreamUsage(secondLastStreamData); complete != nil {
+			usage = dto.MergeUsageNonZero(usage, complete)
 			containStreamUsage = true
 			usageFrame = secondLastStreamData
 
