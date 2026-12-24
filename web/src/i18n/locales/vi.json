@@ -8898,6 +8898,7 @@
     "Balance transfer not found": "Không tìm thấy yêu cầu chuyển số dư",
     "This balance transfer does not belong to you": "Yêu cầu chuyển số dư này không thuộc về bạn",
     "This balance transfer has already been processed": "Yêu cầu chuyển số dư này đã được xử lý",
+    "This balance transfer is already under review and can no longer be cancelled": "Yêu cầu chuyển số dư này đang được xét duyệt và không thể hủy nữa",
     "Please enter a rejection reason": "Vui lòng nhập lý do từ chối",
     "The API balance would exceed the wallet limit": "Số dư API sẽ vượt giới hạn ví",
     "Transfer amount": "Số tiền chuyển",

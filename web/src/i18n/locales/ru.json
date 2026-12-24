@@ -8898,6 +8898,7 @@
     "Balance transfer not found": "Перевод на баланс не найден",
     "This balance transfer does not belong to you": "Этот перевод вам не принадлежит",
     "This balance transfer has already been processed": "Этот перевод уже обработан",
+    "This balance transfer is already under review and can no longer be cancelled": "Этот перевод уже на проверке, отменить его нельзя",
     "Please enter a rejection reason": "Укажите причину отклонения",
     "The API balance would exceed the wallet limit": "API-баланс превысит лимит кошелька",
     "Transfer amount": "Сумма перевода",

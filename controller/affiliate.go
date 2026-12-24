@@ -155,6 +155,8 @@ func affiliateTransferError(c *gin.Context, err error) bool {
 		common.ApiErrorT(c, "This balance transfer does not belong to you")
 	case errors.Is(err, model.ErrAffiliateTransferStatusInvalid):
 		common.ApiErrorT(c, "This balance transfer has already been processed")
+	case errors.Is(err, model.ErrAffiliateTransferCancelClosed):
+		common.ApiErrorT(c, "This balance transfer is already under review and can no longer be cancelled")
 	case errors.Is(err, model.ErrAffiliateTransferRejectionReasonRequired):
 		common.ApiErrorT(c, "Please enter a rejection reason")
 	case errors.Is(err, model.ErrAffiliateReviewNoteTooLong):

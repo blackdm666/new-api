@@ -8992,6 +8992,7 @@
     "Balance transfer not found": "Balance transfer not found",
     "This balance transfer does not belong to you": "This balance transfer does not belong to you",
     "This balance transfer has already been processed": "This balance transfer has already been processed",
+    "This balance transfer is already under review and can no longer be cancelled": "This balance transfer is already under review and can no longer be cancelled",
     "Please enter a rejection reason": "Please enter a rejection reason",
     "The API balance would exceed the wallet limit": "The API balance would exceed the wallet limit",
     "Transfer amount": "Transfer amount",

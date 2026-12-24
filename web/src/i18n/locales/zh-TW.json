@@ -8900,6 +8900,7 @@
     "Balance transfer not found": "轉餘額記錄不存在",
     "This balance transfer does not belong to you": "這筆轉餘額不屬於你",
     "This balance transfer has already been processed": "這筆轉餘額已經處理過了",
+    "This balance transfer is already under review and can no longer be cancelled": "這筆轉餘額已進入審核，不能撤回了",
     "Please enter a rejection reason": "請填寫駁回原因",
     "The API balance would exceed the wallet limit": "API 餘額將超過錢包上限",
     "Transfer amount": "轉餘額金額",

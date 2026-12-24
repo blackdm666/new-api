@@ -342,9 +342,9 @@ func TestAffiliateReviewIgnoreDatabaseMatrix(t *testing.T) {
 				_ = sqlDB.Close()
 			})
 			for range 2 {
-				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliateTransfer{}))
+				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliatePayout{}, &AffiliateTransfer{}))
 			}
-			for _, table := range []any{&AffiliateTransfer{}, &AffiliateUpgradeIgnore{}, &AffiliateUpgradeNotice{}, &AffiliateCommission{}, &AffiliateAccount{}, &User{}} {
+			for _, table := range []any{&AffiliateTransfer{}, &AffiliatePayout{}, &AffiliateUpgradeIgnore{}, &AffiliateUpgradeNotice{}, &AffiliateCommission{}, &AffiliateAccount{}, &User{}} {
 				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(table).Error)
 			}
 			originalQuotaPerUnit := common.QuotaPerUnit
@@ -376,7 +376,9 @@ func TestAffiliateReviewIgnoreDatabaseMatrix(t *testing.T) {
 			assert.ErrorIs(t, err, ErrAffiliateTransferStatusInvalid)
 			_, err = ReviewAffiliateTransfer(ignored.Id, 99, false, "late rejection")
 			assert.ErrorIs(t, err, ErrAffiliateTransferStatusInvalid)
-			assert.ErrorIs(t, CancelAffiliateTransfer(ignored.Id, promoter.Id), ErrAffiliateTransferStatusInvalid)
+			// The requester sees the transfer as pending, so the refusal to cancel
+			// does not claim that it was processed.
+			assert.ErrorIs(t, CancelAffiliateTransfer(ignored.Id, promoter.Id), ErrAffiliateTransferCancelClosed)
 
 			// The ignored amount stays frozen: not credited, not returned.
 			account, err := GetAffiliateAccount(promoter.Id)
@@ -453,6 +455,18 @@ func TestAffiliateReviewIgnoreDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, int64(1), total)
 			assert.Equal(t, AffiliatePromoterGroupGold, candidates[0].NextGroup)
+
+			// Rebuilding a lost ledger row keeps the ignored transfer and a closed
+			// payout frozen instead of handing the amounts back.
+			require.NoError(t, db.Create(&AffiliatePayout{UserId: promoter.Id, RequestId: "ignore-closed-payout-" + dialect, AmountCents: 100, Status: AffiliatePayoutStatusClosed, AccountName: "test"}).Error)
+			require.NoError(t, db.Model(&AffiliateCommission{}).Where("trade_no = ?", "ignore-upgrade-1").Update("commission_cents", 1_000).Error)
+			require.NoError(t, db.Where("user_id = ?", promoter.Id).Delete(&AffiliateAccount{}).Error)
+			require.NoError(t, backfillAffiliateAccounts())
+			account, err = GetAffiliateAccount(promoter.Id)
+			require.NoError(t, err)
+			assert.Equal(t, int64(400), account.AvailableCents)
+			assert.Equal(t, int64(600), account.FrozenCents)
+			assert.Equal(t, int64(1_000), account.LifetimeEarnedCents)
 		})
 	}
 }

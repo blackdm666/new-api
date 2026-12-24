@@ -37,6 +37,7 @@ var (
 	ErrAffiliateTransferForbidden               = errors.New("affiliate transfer does not belong to the user")
 	ErrAffiliateTransferRejectionReasonRequired = errors.New("affiliate transfer rejection reason is required")
 	ErrAffiliateReviewNoteTooLong               = errors.New("affiliate review note is too long")
+	ErrAffiliateTransferCancelClosed            = errors.New("affiliate transfer can no longer be cancelled")
 )
 
 // affiliateReviewNoteMaxRunes bounds the note an administrator leaves when
@@ -419,6 +420,11 @@ func CancelAffiliateTransfer(id int, userId int) error {
 		}
 		if transfer.UserId != userId {
 			return ErrAffiliateTransferForbidden
+		}
+		if transfer.Status == AffiliateTransferStatusIgnored {
+			// The requester still sees this transfer as pending review, so the
+			// refusal must not say that it has been processed.
+			return ErrAffiliateTransferCancelClosed
 		}
 		if transfer.Status != AffiliateTransferStatusPending {
 			return ErrAffiliateTransferStatusInvalid

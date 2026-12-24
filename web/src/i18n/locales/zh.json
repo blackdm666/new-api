@@ -8993,6 +8993,7 @@
     "Balance transfer not found": "转余额记录不存在",
     "This balance transfer does not belong to you": "这笔转余额不属于你",
     "This balance transfer has already been processed": "这笔转余额已经处理过了",
+    "This balance transfer is already under review and can no longer be cancelled": "这笔转余额已进入审核，不能撤回了",
     "Please enter a rejection reason": "请填写驳回原因",
     "The API balance would exceed the wallet limit": "API 余额将超过钱包上限",
     "Transfer amount": "转余额金额",
