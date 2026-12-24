@@ -1173,6 +1173,7 @@ func TestGeminiImageResponsesInlineFileDataAndRequireAnImage(t *testing.T) {
 	cases := []struct {
 		name          string
 		handler       string // native, native-stream, chat
+		model         string // defaults to gemini-nano-banana-3
 		body          string
 		modalities    []string
 		ssrf          bool
@@ -1190,19 +1191,26 @@ func TestGeminiImageResponsesInlineFileDataAndRequireAnImage(t *testing.T) {
 		{name: "private link is not fetched under SSRF protection", handler: "native", body: fileDataBody, ssrf: true, wantErr: true},
 		{name: "explicit text-only request may answer text", handler: "native", body: textOnlyBody, modalities: []string{"TEXT"}},
 		{name: "safety block passes through", handler: "native", body: blockedBody},
+		{name: "image model asked for text and image needs an image", handler: "native", body: textOnlyBody, modalities: []string{"TEXT", "IMAGE"}, wantErr: true},
+		{name: "text model asked for an image may answer text", handler: "native", model: "gemini-3.1-pro-preview", body: textOnlyBody, modalities: []string{"TEXT", "IMAGE"}},
+		{name: "text model stream asked for an image may answer text", handler: "native-stream", model: "gemini-3.1-pro-preview", body: textOnlyBody, modalities: []string{"IMAGE"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fetchSetting.EnableSSRFProtection = tc.ssrf
 			fetchSetting.AllowPrivateIp = false
 
+			modelName := tc.model
+			if modelName == "" {
+				modelName = "gemini-nano-banana-3"
+			}
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-nano-banana-3:generateContent", nil)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/"+modelName+":generateContent", nil)
 			info := &relaycommon.RelayInfo{
-				OriginModelName:       "gemini-nano-banana-3",
+				OriginModelName:       modelName,
 				RelayFormat:           types.RelayFormatGemini,
-				ChannelMeta:           &relaycommon.ChannelMeta{UpstreamModelName: "gemini-nano-banana-3"},
+				ChannelMeta:           &relaycommon.ChannelMeta{UpstreamModelName: modelName},
 				TieredBillingSnapshot: &billingexpr.BillingSnapshot{EstimatedImageCount: new(1)},
 			}
 			if tc.modalities != nil {

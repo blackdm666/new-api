@@ -45,29 +45,31 @@ const (
 
 var errGeminiNoImage = errors.New("the model returned no image for this image request; this request is not charged, please retry")
 
-// geminiRequestExpectsImage reports whether the request asks for an image.
-// An explicit responseModalities decides; otherwise the Gemini image models
-// (names with "-image" or "banana", such as gemini-3-pro-image or
-// gemini-nano-banana-3) always answer with an image.
+// geminiRequestExpectsImage reports whether the response has to hold an image.
+// Only the Gemini image models (names with "-image" or "banana", such as
+// gemini-3-pro-image or gemini-nano-banana-3) can draw one, and they do unless
+// responseModalities leaves IMAGE out. Clients also send IMAGE to text models
+// such as gemini-3.1-pro-preview; those can only answer with text, so their
+// answer is delivered as is.
 func geminiRequestExpectsImage(info *relaycommon.RelayInfo) bool {
-	if info == nil {
+	if info == nil || !isGeminiImageModelName(info.OriginModelName) && !isGeminiImageModelName(info.UpstreamModelName) {
 		return false
 	}
-	if request, ok := info.Request.(*dto.GeminiChatRequest); ok && request != nil && len(request.GenerationConfig.ResponseModalities) > 0 {
-		for _, modality := range request.GenerationConfig.ResponseModalities {
-			if strings.EqualFold(strings.TrimSpace(modality), "IMAGE") {
-				return true
-			}
-		}
-		return false
+	request, ok := info.Request.(*dto.GeminiChatRequest)
+	if !ok || request == nil || len(request.GenerationConfig.ResponseModalities) == 0 {
+		return true
 	}
-	for _, name := range []string{info.OriginModelName, info.UpstreamModelName} {
-		lower := strings.ToLower(name)
-		if strings.Contains(lower, "-image") || strings.Contains(lower, "banana") {
+	for _, modality := range request.GenerationConfig.ResponseModalities {
+		if strings.EqualFold(strings.TrimSpace(modality), "IMAGE") {
 			return true
 		}
 	}
 	return false
+}
+
+func isGeminiImageModelName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.Contains(lower, "-image") || strings.Contains(lower, "banana")
 }
 
 // geminiResponseBlocked reports a response the upstream withheld for safety or
