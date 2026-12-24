@@ -3,6 +3,7 @@ package model
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -642,6 +643,36 @@ func TestAffiliateRiskEvidenceDatabaseMatrix(t *testing.T) {
 			require.NotNil(t, candidates[0].Risk)
 			assert.Equal(t, int64(10_000), candidates[0].EffectiveTopUpAmountCents)
 			assert.Equal(t, int64(9_000), candidates[0].TopInviteeTopUpAmountCents)
+
+			// A promoter reviewed before this release starts from what those
+			// balance transfer reviews recorded, although nothing is left to
+			// observe; that history is read once only.
+			veteran := &User{Username: "veteran", AffCode: "evidence-veteran", Email: "veteran@example.com", Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, CreatedAt: 2_000_000, UsedQuota: 90 * quotaPerUnit}
+			require.NoError(t, db.Create(veteran).Error)
+			veteranAlt := &User{Username: "unrelated-name", AffCode: "evidence-veteran-alt", Email: "alt@example.org", Group: AffiliatePromoterGroupDefault, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, InviterId: veteran.Id, CreatedAt: 8_000_000}
+			require.NoError(t, db.Create(veteranAlt).Error)
+			require.NoError(t, db.Create(&AffiliateCommission{InviterId: veteran.Id, InviteeId: veteranAlt.Id, TopUpId: 9_103, TradeNo: "evidence-veteran", Status: AffiliateCommissionStatusApproved, TopUpAmountCents: 1_000, CommissionCents: 300}).Error)
+			reviewedSignals := []string{AffiliateRiskSignalSharedIP, AffiliateRiskSignalSameUserAgent, AffiliateRiskSignalSimilarName}
+			recorded, err := common.Marshal(AffiliateRiskDetail{InviteeCount: 1, SingleInvitee: true, Pairs: []AffiliateRiskPair{{InviteeId: veteranAlt.Id, Score: 6, Signals: reviewedSignals, SharedIp: "198.51.100.5"}}})
+			require.NoError(t, err)
+			reviewedTransfer := &AffiliateTransfer{UserId: veteran.Id, RequestId: "evidence-veteran-transfer", AmountCents: 100, Status: AffiliateTransferStatusCancelled, RiskScore: 7, RiskDetail: string(recorded), RiskEvaluatedTime: 1_700_000_000}
+			require.NoError(t, db.Create(reviewedTransfer).Error)
+			score, detail, err = EvaluateAffiliateInviterRisk(veteran.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 7, score)
+			require.Len(t, detail.Pairs, 1)
+			assert.Equal(t, reviewedSignals, detail.Pairs[0].Signals)
+			assert.Equal(t, "198.51.100.5", detail.Pairs[0].SharedIp)
+			assert.Equal(t, int64(1_700_000_000), detail.Pairs[0].EvidenceTime)
+
+			recorded, err = common.Marshal(AffiliateRiskDetail{InviteeCount: 1, Pairs: []AffiliateRiskPair{{InviteeId: veteranAlt.Id, Score: 11, Signals: append(slices.Clone(reviewedSignals), AffiliateRiskSignalVideoOnly), SharedIp: "198.51.100.5"}}})
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&AffiliateTransfer{}).Where("id = ?", reviewedTransfer.Id).Update("risk_detail", string(recorded)).Error)
+			score, detail, err = EvaluateAffiliateInviterRisk(veteran.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 7, score)
+			require.Len(t, detail.Pairs, 1)
+			assert.Equal(t, reviewedSignals, detail.Pairs[0].Signals)
 		})
 	}
 }

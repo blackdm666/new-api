@@ -262,6 +262,41 @@ func EvaluateAffiliateInviterRisk(inviterId int) (int, *AffiliateRiskDetail, err
 		if err := tx.Where("inviter_id = ?", inviterId).Limit(1).Find(summary).Error; err != nil {
 			return err
 		}
+		// The first score kept for a promoter starts from what earlier balance
+		// transfer reviews already recorded, so evidence that expired before the
+		// evidence table existed is not lost.
+		if summary.Id == 0 {
+			reviewed := []*AffiliateTransfer{}
+			if err := tx.Select("risk_detail", "risk_evaluated_time").Where("user_id = ? AND risk_evaluated_time > 0", inviterId).Order("id ASC").Find(&reviewed).Error; err != nil {
+				return err
+			}
+			for _, transfer := range reviewed {
+				recorded := &AffiliateRiskDetail{}
+				if common.UnmarshalJsonStr(transfer.RiskDetail, recorded) != nil {
+					continue
+				}
+				summary.InviteeClusterCount = max(summary.InviteeClusterCount, recorded.InviteeClusterCount)
+				for _, pair := range recorded.Pairs {
+					evidence := kept[pair.InviteeId]
+					if evidence == nil {
+						evidence = &AffiliateRiskEvidence{InviterId: inviterId, InviteeId: pair.InviteeId}
+						kept[pair.InviteeId] = evidence
+					}
+					if evidence.SharedIp == "" && pair.SharedIp != "" {
+						evidence.SharedIp, evidence.SharedIpTime = pair.SharedIp, transfer.RiskEvaluatedTime
+					}
+					if evidence.SharedIp != "" && slices.Contains(pair.Signals, AffiliateRiskSignalSameUserAgent) {
+						evidence.SameUserAgent = true
+					}
+					if slices.Contains(pair.Signals, AffiliateRiskSignalSimilarName) {
+						evidence.SimilarName = true
+					}
+					if slices.Contains(pair.Signals, AffiliateRiskSignalVideoOnly) {
+						evidence.VideoOnly = true
+					}
+				}
+			}
+		}
 
 		now := common.GetTimestamp()
 		newEvidence := []*AffiliateRiskEvidence{}
