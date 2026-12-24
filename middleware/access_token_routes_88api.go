@@ -40,6 +40,7 @@ var accessToken88APIRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/affiliate/admin/transfers":                        accessTokenScopeRule("billing:read"),
 	"POST /api/affiliate/admin/transfers/:id/approve":           accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/transfers/:id/reject":            accessTokenScopeRule("billing:write"),
+	"POST /api/affiliate/admin/transfers/:id/ignore":            accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/transfers/:id/risk":              accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/commissions/:id/approve":         accessTokenScopeRule("billing:write"),
 	"POST /api/affiliate/admin/commissions/:id/reject":          accessTokenScopeRule("billing:write"),
@@ -54,6 +55,7 @@ var accessToken88APIRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/affiliate/admin/payouts/:id/alipay/status":       accessTokenScopeRule("billing:write"),
 	"GET /api/affiliate/admin/upgrade-candidates":               accessTokenScopeRule("billing:read"),
 	"POST /api/affiliate/admin/upgrade-candidates/:id/approve":  accessTokenScopeRule("billing:write"),
+	"POST /api/affiliate/admin/upgrade-candidates/:id/ignore":   accessTokenScopeRule("billing:write"),
 	"GET /api/affiliate/admin/notification-failures":            accessTokenScopeRule("billing:read"),
 	"POST /api/affiliate/admin/notification-failures/:id/retry": accessTokenScopeRule("billing:write"),
 

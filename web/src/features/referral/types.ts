@@ -153,6 +153,9 @@ export const AFFILIATE_TRANSFER_STATUS = {
   APPROVED: 2,
   REJECTED: 3,
   CANCELLED: 4,
+  // Set aside by an administrator: the amount stays frozen and the API
+  // presents the transfer to the requester as pending review.
+  IGNORED: 5,
 } as const
 
 export type AffiliateTransferStatus =

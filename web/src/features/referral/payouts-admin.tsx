@@ -455,7 +455,7 @@ export function AffiliatePayoutManagement() {
           <div className='space-y-2'>
             <Label htmlFor='payout-reject-reason'>
               {target.action === 'close'
-                ? t('Internal note (optional)')
+                ? t('Note (optional)')
                 : t('Rejection reason')}
             </Label>
             <Textarea
@@ -464,6 +464,13 @@ export function AffiliatePayoutManagement() {
               onChange={(event) => setReason(event.target.value)}
               maxLength={500}
             />
+            {target.action === 'close' ? (
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Customer service refers to this note when the user asks about the result.'
+                )}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </ConfirmDialog>

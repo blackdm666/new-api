@@ -78,6 +78,47 @@ describe('affiliate transfer audit table', () => {
     container.remove()
   })
 
+  test('labels an ignored transfer and shows the reviewer note without an API balance change', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <AffiliateTransferTable
+            loading={false}
+            items={[
+              {
+                id: 157,
+                user_id: 9553,
+                username: 'self_referrer',
+                request_id: 'transfer-ignored',
+                amount_cents: 5_420,
+                amount_quota: 27_100_000,
+                balance_cents_before: 5_915,
+                balance_cents_after: 495,
+                quota_before: 0,
+                quota_after: 0,
+                status: 5,
+                reject_reason: 'same browser as the invitee',
+                created_time: 1_797_500_000,
+              },
+            ]}
+          />
+        </I18nextProvider>
+      )
+    })
+
+    const text = container.textContent ?? ''
+    assert.match(text, /Ignored/)
+    assert.match(text, /same browser as the invitee/)
+    assert.doesNotMatch(text, /Credited/)
+    assert.match(text, /—/)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
   test('shows an explicit empty state', async () => {
     const container = document.createElement('div')
     document.body.append(container)

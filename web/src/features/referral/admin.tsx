@@ -22,9 +22,11 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
 import {
   Table,
   TableBody,
@@ -34,6 +36,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { getUserFacingErrorMessage } from '@/lib/user-facing-error'
 import { cn } from '@/lib/utils'
@@ -44,6 +47,7 @@ import {
   fetchAdminAffiliateSummary,
   fetchAffiliateNotificationFailures,
   fetchAffiliateUpgradeCandidates,
+  ignoreAffiliateUpgrade,
   retryAffiliateNotification,
 } from './api'
 import { AffiliateCommissionLedger } from './commission-ledger-admin'
@@ -57,12 +61,18 @@ import {
 import { AffiliatePayoutManagement } from './payouts-admin'
 import { AffiliateTransferReview } from './transfer-review-admin'
 import { AffiliateTransferManagement } from './transfers-admin'
+import type { AffiliateUpgradeCandidate } from './types'
+import { UpgradeReviewActions } from './upgrade-review-actions'
 
 export function AdminAffiliatePage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [upgradingId, setUpgradingId] = useState<number | null>(null)
   const [retryingNoticeId, setRetryingNoticeId] = useState<number | null>(null)
+  const [ignoreTarget, setIgnoreTarget] =
+    useState<AffiliateUpgradeCandidate | null>(null)
+  const [ignoreNote, setIgnoreNote] = useState('')
+  const [ignoring, setIgnoring] = useState(false)
   const summaryQuery = useQuery({
     queryKey: ['admin-affiliate', 'summary'],
     queryFn: fetchAdminAffiliateSummary,
@@ -85,6 +95,25 @@ export function AdminAffiliatePage() {
       toast.error(getUserFacingErrorMessage(error))
     } finally {
       setUpgradingId(null)
+    }
+  }
+
+  const ignoreUpgrade = async (item: AffiliateUpgradeCandidate) => {
+    setIgnoring(true)
+    try {
+      await ignoreAffiliateUpgrade(
+        item.inviter_id,
+        item.next_group,
+        ignoreNote.trim()
+      )
+      toast.success(t('Upgrade review ignored'))
+      await queryClient.invalidateQueries({ queryKey: ['admin-affiliate'] })
+      setIgnoreTarget(null)
+      setIgnoreNote('')
+    } catch (error) {
+      toast.error(getUserFacingErrorMessage(error))
+    } finally {
+      setIgnoring(false)
     }
   }
 
@@ -281,21 +310,20 @@ export function AdminAffiliatePage() {
                             </Badge>
                           </TableCell>
                           <TableCell className='text-right'>
-                            <Button
-                              size='sm'
+                            <UpgradeReviewActions
+                              upgrading={upgradingId === item.inviter_id}
                               disabled={upgradingId !== null}
-                              onClick={() =>
+                              onApprove={() =>
                                 void approveUpgrade(
                                   item.inviter_id,
                                   item.next_group
                                 )
                               }
-                            >
-                              <Check className='size-4' />
-                              {upgradingId === item.inviter_id
-                                ? t('Upgrading')
-                                : t('Approve upgrade')}
-                            </Button>
+                              onIgnore={() => {
+                                setIgnoreNote('')
+                                setIgnoreTarget(item)
+                              }}
+                            />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -390,6 +418,48 @@ export function AdminAffiliatePage() {
           </TabsContent>
         </Tabs>
       </div>
+      <ConfirmDialog
+        open={ignoreTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !ignoring) setIgnoreTarget(null)
+        }}
+        title={t('Ignore upgrade')}
+        desc={
+          ignoreTarget
+            ? t(
+                '{{user}} leaves the upgrade review queue for {{tier}} and keeps the current commission rate. The promoter is not notified.',
+                {
+                  user: ignoreTarget.username || `#${ignoreTarget.inviter_id}`,
+                  tier: t(promoterTierLabelKey(ignoreTarget.next_group)),
+                }
+              )
+            : ''
+        }
+        confirmText={t('Ignore')}
+        destructive
+        isLoading={ignoring}
+        disabled={ignoring}
+        handleConfirm={() => {
+          if (ignoreTarget) void ignoreUpgrade(ignoreTarget)
+        }}
+      >
+        <div className='space-y-2'>
+          <Label htmlFor='affiliate-upgrade-ignore-note'>
+            {t('Note (optional)')}
+          </Label>
+          <Textarea
+            id='affiliate-upgrade-ignore-note'
+            value={ignoreNote}
+            onChange={(event) => setIgnoreNote(event.target.value)}
+            maxLength={255}
+          />
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Customer service refers to this note when the user asks about the result.'
+            )}
+          </p>
+        </div>
+      </ConfirmDialog>
     </div>
   )
 }

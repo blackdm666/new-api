@@ -1149,14 +1149,19 @@ func ListAffiliateUpgradeCandidates(pageInfo *common.PageInfo) ([]*AffiliateUpgr
 		Where("status IN (?, ?, ?)", AffiliateCommissionStatusPending, AffiliateCommissionStatusApproved, AffiliateCommissionStatusLimitReached).
 		Group("inviter_id").
 		Having("COUNT(DISTINCT invitee_id) >= ? OR COALESCE(SUM(top_up_amount_cents), 0) >= ?", policy.GoldUpgradeInviteesThreshold, policy.GoldUpgradeTopUpAmountThresholdCents)
+	// Promoters an administrator set aside for a tier stay out of its queue.
+	advancedIgnored := DB.Model(&AffiliateUpgradeIgnore{}).Select("inviter_id").Where("target_group = ?", AffiliatePromoterGroupAdvanced)
+	goldIgnored := DB.Model(&AffiliateUpgradeIgnore{}).Select("inviter_id").Where("target_group = ?", AffiliatePromoterGroupGold)
 	query := DB.Model(&User{}).
 		Where("status = ?", common.UserStatusEnabled).
 		Where(
-			"(("+commonGroupCol+" IN ? AND id IN (?)) OR ("+commonGroupCol+" = ? AND id IN (?)))",
+			"(("+commonGroupCol+" IN ? AND id IN (?) AND id NOT IN (?)) OR ("+commonGroupCol+" = ? AND id IN (?) AND id NOT IN (?)))",
 			[]string{AffiliatePromoterGroupDefault, AffiliatePromoterGroupLegacyJunior},
 			advancedEligible,
+			advancedIgnored,
 			AffiliatePromoterGroupAdvanced,
 			goldEligible,
+			goldIgnored,
 		)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
