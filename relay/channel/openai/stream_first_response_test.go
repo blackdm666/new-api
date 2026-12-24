@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -205,8 +206,10 @@ func TestOaiStreamHandler_ZeroOutputDoesNotSetFirstResponseTime(t *testing.T) {
 }
 
 // A stream the upstream cut off before any output and without usage fails
-// without charge; everything that delivered output, reported usage, finished,
-// or was stopped by the client or a safety refusal settles as before.
+// without charge, and so does one where upstream rejects the request itself
+// after output without metering it; everything else that delivered output,
+// reported usage, finished, or was stopped by the client or a safety refusal
+// settles as before.
 func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	oldTimeout := constant.StreamingTimeout
@@ -214,6 +217,9 @@ func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
 	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
 
 	const role = `{"id":"chatcmpl-1","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`
+	const hello = `{"choices":[{"index":0,"delta":{"content":"Hello"}}]}`
+	const world = `{"choices":[{"index":0,"delta":{"content":"World"}}]}`
+	const rejection = `{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too long"}}`
 	concurrencyError := `{"error":{"type":"rate_limit_error","message":"Concurrency limit exceeded for account"}}`
 	for _, tc := range []struct {
 		name       string
@@ -223,6 +229,8 @@ func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
 		wantStatus int // 0 settles normally
 		wantCode   types.ErrorCode
 		skipRetry  bool
+		wantPrompt int      // prompt tokens settled on; 0 means the local estimate
+		wantSent   []string // output the client must have received before the failure
 	}{
 		{name: "nothing at all", wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
 		{name: "done without output", frames: []string{role, "[DONE]"}, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
@@ -230,13 +238,18 @@ func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
 		{name: "claude client", frames: []string{role}, format: types.RelayFormatClaude, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse},
 		{name: "chunk already sent", frames: []string{role, role}, wantStatus: http.StatusBadGateway, wantCode: types.ErrorCodeEmptyResponse, skipRetry: true},
 		{name: "upstream error frame", frames: []string{role, concurrencyError, role}, wantStatus: http.StatusBadGateway, wantCode: "unknown_error"},
-		{name: "invalid request error frame", frames: []string{`{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too long"}}`}, wantStatus: http.StatusBadRequest, wantCode: "context_length_exceeded"},
+		{name: "invalid request error frame", frames: []string{rejection}, wantStatus: http.StatusBadRequest, wantCode: "context_length_exceeded"},
+		{name: "rejected after held-back output", frames: []string{hello, rejection, "[DONE]"}, wantStatus: http.StatusBadRequest, wantCode: "context_length_exceeded"},
+		{name: "rejected after output sent", frames: []string{hello, world, rejection, "[DONE]"}, wantStatus: http.StatusBadRequest, wantCode: "context_length_exceeded", skipRetry: true, wantSent: []string{"Hello", "World"}},
+		{name: "claude client rejected after output sent", frames: []string{hello, world, rejection}, format: types.RelayFormatClaude, wantStatus: http.StatusBadRequest, wantCode: "context_length_exceeded", skipRetry: true, wantSent: []string{"Hello", "World"}},
+		{name: "rejected after metered output", frames: []string{`{"choices":[{"index":0,"delta":{"content":"Hello"}}],"usage":{"prompt_tokens":40,"completion_tokens":2,"total_tokens":42}}`, rejection}, wantPrompt: 40},
+		{name: "safety refusal after output", frames: []string{hello, `{"error":{"type":"invalid_request_error","code":"content_policy_violation","message":"blocked"}}`}},
 		{name: "safety error frame", frames: []string{`{"error":{"type":"invalid_request_error","code":"content_policy_violation","message":"blocked"}}`}},
 		{name: "content filter", frames: []string{`{"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`}},
 		{name: "finished empty reply", frames: []string{role, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`}},
 		{name: "reasoning only", frames: []string{role, `{"choices":[{"index":0,"delta":{"reasoning_content":"Think"}}]}`}},
 		{name: "tool call only", frames: []string{role, `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":""}}]}}]}`}},
-		{name: "error after output", frames: []string{`{"choices":[{"index":0,"delta":{"content":"Hello"}}]}`, concurrencyError}},
+		{name: "error after output", frames: []string{hello, concurrencyError}},
 		{name: "usage without output", frames: []string{role, `{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":0,"total_tokens":50}}`}},
 		{name: "client gone", frames: []string{role}, clientGone: true},
 	} {
@@ -267,7 +280,7 @@ func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
 			if tc.wantStatus == 0 {
 				require.Nil(t, apiErr)
 				require.NotNil(t, usage)
-				assert.Equal(t, 50, usage.PromptTokens)
+				assert.Equal(t, cmp.Or(tc.wantPrompt, 50), usage.PromptTokens)
 				return
 			}
 			require.NotNil(t, apiErr)
@@ -277,6 +290,9 @@ func TestOaiStreamHandlerCutOffWithoutOutput(t *testing.T) {
 			assert.Equal(t, tc.skipRetry, types.IsSkipRetryError(apiErr))
 			if !tc.skipRetry {
 				assert.Empty(t, recorder.Body.String(), "nothing may reach the client before a retry")
+			}
+			for _, sent := range tc.wantSent {
+				assert.Contains(t, recorder.Body.String(), sent)
 			}
 		})
 	}

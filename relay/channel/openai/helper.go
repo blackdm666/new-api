@@ -79,10 +79,14 @@ func HasOpenAIStreamOutput(data string) bool {
 }
 
 // openAIStreamFailure returns the error an upstream reported in a stream frame
-// before any output, or nil when data is not such a frame. A frame that also
-// reports usage settles normally, and so does a safety refusal, which is
-// marked as a business rejection.
-func openAIStreamFailure(info *relaycommon.RelayInfo, data string) *types.NewAPIError {
+// when it fails the request, or nil when the frame settles normally. Before
+// any output every upstream error fails it. Once output was delivered only a
+// rejection of the request itself (invalid_request_error, for example
+// context_length_exceeded) does: upstream did not serve the call, so settling
+// it on the estimated input would charge for a refused request. A frame that
+// also reports usage settles normally, and so does a safety refusal, which is
+// marked as a business rejection when nothing was delivered.
+func openAIStreamFailure(info *relaycommon.RelayInfo, data string, delivered bool) *types.NewAPIError {
 	if !strings.Contains(data, `"error"`) {
 		return nil
 	}
@@ -100,13 +104,35 @@ func openAIStreamFailure(info *relaycommon.RelayInfo, data string) *types.NewAPI
 	apiErr := types.WithOpenAIError(*upstreamErr, http.StatusBadGateway)
 	if operation_setting.IsUpstreamSafetyCode(apiErr.GetErrorCode()) || operation_setting.IsUpstreamSafetyCode(types.ErrorCode(upstreamErr.Type)) ||
 		service.HasCSAMViolationMarker(apiErr) {
-		info.PerformanceBusinessRejection = true
+		if !delivered {
+			info.PerformanceBusinessRejection = true
+		}
 		return nil
 	}
 	if upstreamErr.Type == "invalid_request_error" {
 		apiErr.StatusCode = http.StatusBadRequest
+		return apiErr
+	}
+	if delivered {
+		return nil
 	}
 	return apiErr
+}
+
+// completeStreamUsage returns the usage a stream frame reports when it is a
+// full snapshot (prompt tokens plus completion or total tokens), or nil.
+func completeStreamUsage(frame string) *dto.Usage {
+	var streamResp struct {
+		Usage *dto.Usage `json:"usage"`
+	}
+	if frame == "" || common.UnmarshalJsonStr(frame, &streamResp) != nil || streamResp.Usage == nil {
+		return nil
+	}
+	usage := streamResp.Usage
+	if usage.PromptTokens > 0 && (usage.CompletionTokens > 0 || usage.TotalTokens > 0) {
+		return usage
+	}
+	return nil
 }
 
 // 辅助函数
