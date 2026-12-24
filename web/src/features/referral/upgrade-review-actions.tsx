@@ -20,6 +20,9 @@ import { Check, EyeOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+
+import type { AffiliateUpgradeCandidate } from './types'
 
 /**
  * Row actions of the promoter upgrade queue: upgrade the promoter, or set
@@ -47,6 +50,28 @@ export function UpgradeReviewActions(props: {
         <EyeOff className='size-4' />
         {t('Ignore')}
       </Button>
+    </div>
+  )
+}
+
+/**
+ * Share of the effective top-up amount that comes from the single largest
+ * invitee: an upgrade carried by one account deserves a closer look.
+ */
+export function TopInviteeShare(props: { item: AffiliateUpgradeCandidate }) {
+  const { t } = useTranslation()
+  const total = props.item.effective_top_up_amount_cents
+  const top = props.item.top_invitee_top_up_amount_cents ?? 0
+  if (total <= 0 || top <= 0) return null
+  const percent = Math.round((top / total) * 100)
+  return (
+    <div
+      className={cn(
+        'text-muted-foreground',
+        percent >= 80 && 'text-amber-600 dark:text-amber-400'
+      )}
+    >
+      {t('Largest invitee: {{percent}}% of the top-up amount', { percent })}
     </div>
   )
 }

@@ -83,6 +83,10 @@ type AffiliatePayout struct {
 	Username               string `json:"username" gorm:"->;-:migration"`
 	DisplayName            string `json:"display_name" gorm:"->;-:migration"`
 	Remark                 string `json:"remark,omitempty" gorm:"->;-:migration"`
+	// The requester's stored self-referral score; only filled for reviewers.
+	RiskScore         int                  `json:"risk_score,omitempty" gorm:"-"`
+	RiskEvaluatedTime int64                `json:"risk_evaluated_time,omitempty" gorm:"-"`
+	Risk              *AffiliateRiskDetail `json:"risk,omitempty" gorm:"-"`
 }
 
 func (payout *AffiliatePayout) AfterFind(_ *gorm.DB) error {
@@ -498,6 +502,22 @@ func ListAffiliatePayouts(options AffiliatePayoutQueryOptions, pageInfo *common.
 			payout.Status = AffiliatePayoutStatusApproved
 			payout.RejectReason = ""
 			payout.CancelledTime = 0
+		}
+	}
+	// Risk evidence names other accounts and IPs, so only reviewers get it.
+	if options.IncludeAdminRemarks {
+		userIds := make([]int, 0, len(rows))
+		for _, payout := range rows {
+			userIds = append(userIds, payout.UserId)
+		}
+		risks, err := GetAffiliateInviterRisks(userIds)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, payout := range rows {
+			if risk := risks[payout.UserId]; risk != nil {
+				payout.RiskScore, payout.RiskEvaluatedTime, payout.Risk = risk.Score, risk.EvaluatedTime, risk.Risk
+			}
 		}
 	}
 	return rows, total, nil

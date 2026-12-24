@@ -95,6 +95,9 @@ describe('administrator payout actions', () => {
                 item={basePayout}
                 directPayoutAvailable
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={(action) => actions.push(action)}
                 onRefresh={() => {}}
               />
@@ -104,7 +107,8 @@ describe('administrator payout actions', () => {
       )
     })
 
-    assert.equal(container.querySelectorAll('button').length, 2)
+    // user information, settle payout and re-score
+    assert.equal(container.querySelectorAll('button').length, 3)
     assert.ok(
       container.querySelector(
         'button[aria-label="User Information: recipient-user"]'
@@ -145,6 +149,9 @@ describe('administrator payout actions', () => {
                 item={basePayout}
                 directPayoutAvailable={false}
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={() => {}}
                 onRefresh={() => {}}
               />
@@ -187,6 +194,9 @@ describe('administrator payout actions', () => {
                 }}
                 directPayoutAvailable
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={() => {}}
                 onRefresh={() => {}}
               />
@@ -242,6 +252,9 @@ describe('administrator payout actions', () => {
                 }}
                 directPayoutAvailable
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={() => {}}
                 onRefresh={() => {
                   refreshes += 1
@@ -287,6 +300,9 @@ describe('administrator payout actions', () => {
                 }}
                 directPayoutAvailable
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={() => {}}
                 onRefresh={() => {}}
               />
@@ -325,6 +341,9 @@ describe('administrator payout actions', () => {
                 }}
                 directPayoutAvailable
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={(action) => actions.push(action)}
                 onRefresh={() => {}}
               />
@@ -357,6 +376,9 @@ describe('administrator payout actions', () => {
                 item={{ ...basePayout, status: AFFILIATE_PAYOUT_STATUS.CLOSED }}
                 directPayoutAvailable
                 refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onRescore={() => {}}
                 onAction={() => {}}
                 onRefresh={() => {}}
               />
@@ -368,6 +390,101 @@ describe('administrator payout actions', () => {
 
     assert.match(container.textContent ?? '', /Closed without payout/)
     assert.doesNotMatch(container.textContent ?? '', /Settle payout/)
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('shows the requester score with its evidence and re-scores on click', async () => {
+    let rescored = 0
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <table>
+            <tbody>
+              <PayoutAdminRow
+                item={{
+                  ...basePayout,
+                  status: AFFILIATE_PAYOUT_STATUS.PENDING,
+                  risk_score: 7,
+                  risk_evaluated_time: 1_792_900_010,
+                  risk: {
+                    invitee_count: 1,
+                    single_invitee: true,
+                    invitee_cluster_count: 0,
+                    suspicious_commission_cents: 10_000,
+                    total_commission_cents: 10_000,
+                    pairs: [
+                      {
+                        invitee_id: 30_470,
+                        invitee_username: 'alt-account',
+                        score: 6,
+                        signals: ['shared_ip', 'same_user_agent'],
+                        shared_ip: '203.0.113.7',
+                        registration_gap_seconds: 2160,
+                        commission_cents: 10_000,
+                      },
+                    ],
+                  },
+                }}
+                directPayoutAvailable
+                refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onAction={() => {}}
+                onRefresh={() => {}}
+                onRescore={() => {
+                  rescored += 1
+                }}
+              />
+            </tbody>
+          </table>
+        </I18nextProvider>
+      )
+    })
+
+    const text = container.textContent ?? ''
+    assert.match(text, /7High risk/)
+    assert.match(text, /alt-account#30470\+6/)
+    assert.match(text, /Shared rare IP 203\.0\.113\.7/)
+    assert.match(text, /\(100%\)/)
+    const rescore = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Re-score"]'
+    )
+    assert.ok(rescore)
+    await act(async () => rescore.click())
+    assert.equal(rescored, 1)
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('marks a requester without a stored score as not scored', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <table>
+            <tbody>
+              <PayoutAdminRow
+                item={basePayout}
+                directPayoutAvailable
+                refreshing={false}
+                rescoring={false}
+                rescoreDisabled={false}
+                onAction={() => {}}
+                onRefresh={() => {}}
+                onRescore={() => {}}
+              />
+            </tbody>
+          </table>
+        </I18nextProvider>
+      )
+    })
+    assert.match(container.textContent ?? '', /Not scored/)
     await act(async () => root.unmount())
     container.remove()
   })

@@ -152,7 +152,7 @@ func TestAffiliateAdminRemarksDatabaseMatrix(t *testing.T) {
 				_ = sqlDB.Close()
 			})
 			for i := 0; i < 2; i++ {
-				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliatePayout{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliateTransfer{}))
+				require.NoError(t, db.AutoMigrate(&User{}, &AffiliateAccount{}, &AffiliateCommission{}, &AffiliatePayout{}, &AffiliateUpgradeNotice{}, &AffiliateUpgradeIgnore{}, &AffiliateInviterRisk{}, &AffiliateTransfer{}))
 			}
 			assert.False(t, db.Migrator().HasColumn(&User{}, "inviter_remark"))
 			assert.False(t, db.Migrator().HasColumn(&AffiliateCommission{}, "inviter_remark"))

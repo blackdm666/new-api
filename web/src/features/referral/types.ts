@@ -175,6 +175,8 @@ export type AffiliateRiskPair = {
   score: number
   signals: AffiliateRiskSignal[]
   shared_ip?: string
+  /** When the shared IP was first recorded for the pair. */
+  evidence_time?: number
   /** Invitee registration time minus inviter registration time. */
   registration_gap_seconds: number
   commission_cents: number
@@ -186,6 +188,8 @@ export type AffiliateRiskDetail = {
   single_invitee: boolean
   invitee_cluster_count: number
   suspicious_commission_cents: number
+  /** Approved commission of all evaluated invitees; absent on older scores. */
+  total_commission_cents?: number
   pairs: AffiliateRiskPair[]
 }
 
@@ -227,6 +231,12 @@ export type AffiliateUpgradeCandidate = {
   eligible_by_top_up_amount: boolean
   next_group: string
   next_rate_basis_points: number
+  /** Effective top-up amount of the single largest invitee. */
+  top_invitee_top_up_amount_cents?: number
+  /** The promoter's stored self-referral score, once they have been scored. */
+  risk_score?: number
+  risk_evaluated_time?: number
+  risk?: AffiliateRiskDetail
 }
 
 export type AffiliateUpgradeNotice = {
@@ -293,6 +303,10 @@ export type AffiliatePayout = {
   username?: string
   remark?: string
   display_name?: string
+  /** The requester's stored self-referral score; only sent to reviewers. */
+  risk_score?: number
+  risk_evaluated_time?: number
+  risk?: AffiliateRiskDetail
 }
 
 export type AffiliatePayoutSummary = {
