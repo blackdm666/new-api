@@ -80,6 +80,33 @@ func convertChatResponseFormatToResponsesText(reqFormat *dto.ResponseFormat) jso
 	return textRaw
 }
 
+func mentionsJSON(text string) bool {
+	return strings.Contains(strings.ToLower(text), "json")
+}
+
+// inputMessagesMentionJSON mirrors the upstream json_object check: only message
+// text counts, tool call arguments and tool outputs do not.
+func inputMessagesMentionJSON(inputItems []map[string]any) bool {
+	for _, item := range inputItems {
+		if _, isMessage := item["role"]; !isMessage {
+			continue
+		}
+		switch content := item["content"].(type) {
+		case string:
+			if mentionsJSON(content) {
+				return true
+			}
+		case []map[string]any:
+			for _, part := range content {
+				if text, ok := part["text"].(string); ok && mentionsJSON(text) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func ChatCompletionsRequestToResponsesRequest(ctx context.Context, req *dto.GeneralOpenAIRequest) (*dto.OpenAIResponsesRequest, error) {
 	if req == nil {
 		return nil, errors.New("request is nil")
@@ -278,14 +305,26 @@ func ChatCompletionsRequestToResponsesRequest(ctx context.Context, req *dto.Gene
 		}
 	}
 
+	instructions := strings.Join(instructionsParts, "\n\n")
+	// In json_object mode the Responses API only looks for the word "json" in the
+	// input messages, never in `instructions`. When the system prompt is the only
+	// place that mentions it, keep the prompt in input so the request stays valid.
+	if instructions != "" && req.ResponseFormat != nil && req.ResponseFormat.Type == "json_object" &&
+		mentionsJSON(instructions) && !inputMessagesMentionJSON(inputItems) {
+		inputItems = append([]map[string]any{{
+			"role":    "developer",
+			"content": instructions,
+		}}, inputItems...)
+		instructions = ""
+	}
+
 	inputRaw, err := kitutil.Marshal(inputItems)
 	if err != nil {
 		return nil, err
 	}
 
 	var instructionsRaw json.RawMessage
-	if len(instructionsParts) > 0 {
-		instructions := strings.Join(instructionsParts, "\n\n")
+	if instructions != "" {
 		instructionsRaw, _ = kitutil.Marshal(instructions)
 	}
 
