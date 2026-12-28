@@ -40,6 +40,104 @@ func TestChatCompletionsRequestToResponsesRequestInstructionsAndTools(t *testing
 	assert.Equal(t, "function_call_output", gjson.GetBytes(got.Input, "3.type").String())
 }
 
+func TestChatCompletionsRequestToResponsesRequestJSONObjectSystemPrompt(t *testing.T) {
+	jsonObject := &dto.ResponseFormat{Type: "json_object"}
+	user := dto.Message{Role: "user", Content: "is it an animal?"}
+
+	tests := []struct {
+		name             string
+		format           *dto.ResponseFormat
+		messages         []dto.Message
+		wantInstructions string
+		wantDeveloper    string
+		wantInputItems   int64
+	}{
+		{
+			name:           "system prompt is the only mention",
+			format:         jsonObject,
+			messages:       []dto.Message{{Role: "system", Content: "Return json."}, user},
+			wantDeveloper:  "Return json.",
+			wantInputItems: 2,
+		},
+		{
+			name:           "mention is case-insensitive and prompts stay joined",
+			format:         jsonObject,
+			messages:       []dto.Message{{Role: "system", Content: "Be brief."}, {Role: "developer", Content: "Return JSON."}, user},
+			wantDeveloper:  "Be brief.\n\nReturn JSON.",
+			wantInputItems: 2,
+		},
+		{
+			name:   "tool arguments and outputs do not count as a mention",
+			format: jsonObject,
+			messages: []dto.Message{
+				{Role: "system", Content: "Return json."},
+				user,
+				assistantMessageWithTool("", "call_1", "lookup", `{"q":"json"}`),
+				{Role: "tool", ToolCallId: "call_1", Content: "json"},
+			},
+			wantDeveloper:  "Return json.",
+			wantInputItems: 5,
+		},
+		{
+			name:             "user string already mentions it",
+			format:           jsonObject,
+			messages:         []dto.Message{{Role: "system", Content: "Return json."}, {Role: "user", Content: "Answer in JSON"}},
+			wantInstructions: "Return json.",
+			wantInputItems:   1,
+		},
+		{
+			name:   "user content part already mentions it",
+			format: jsonObject,
+			messages: []dto.Message{{Role: "system", Content: "Return json."}, {Role: "user", Content: []any{
+				map[string]any{"type": "text", "text": "Answer in json"},
+			}}},
+			wantInstructions: "Return json.",
+			wantInputItems:   1,
+		},
+		{
+			name:             "nobody mentions it, upstream still rejects",
+			format:           jsonObject,
+			messages:         []dto.Message{{Role: "system", Content: "Return an object."}, user},
+			wantInstructions: "Return an object.",
+			wantInputItems:   1,
+		},
+		{
+			name:             "json_schema is untouched",
+			format:           &dto.ResponseFormat{Type: "json_schema", JsonSchema: json.RawMessage(`{"name":"a","schema":{"type":"object"}}`)},
+			messages:         []dto.Message{{Role: "system", Content: "Return json."}, user},
+			wantInstructions: "Return json.",
+			wantInputItems:   1,
+		},
+		{
+			name:             "no response format is untouched",
+			messages:         []dto.Message{{Role: "system", Content: "Return json."}, user},
+			wantInstructions: "Return json.",
+			wantInputItems:   1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ChatCompletionsRequestToResponsesRequest(context.Background(), &dto.GeneralOpenAIRequest{
+				Model:          "gpt-test",
+				ResponseFormat: tt.format,
+				Messages:       tt.messages,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantInputItems, gjson.GetBytes(got.Input, "#").Int())
+			if tt.wantDeveloper != "" {
+				assert.Empty(t, got.Instructions)
+				assert.Equal(t, "developer", gjson.GetBytes(got.Input, "0.role").String())
+				assert.Equal(t, tt.wantDeveloper, gjson.GetBytes(got.Input, "0.content").String())
+				return
+			}
+			assert.Equal(t, tt.wantInstructions, gjson.ParseBytes(got.Instructions).String())
+			assert.Equal(t, "user", gjson.GetBytes(got.Input, "0.role").String())
+		})
+	}
+}
+
 func TestChatCompletionsRequestToResponsesRequestImageDetail(t *testing.T) {
 	tests := []struct {
 		name     string
