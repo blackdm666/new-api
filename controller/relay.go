@@ -186,8 +186,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	clientStream := relayInfo.IsStream
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		// An upstream that streams to a non-streaming request turns its own
+		// attempt into a stream. The next channel starts from the client's mode
+		// again, unless part of that stream has already been sent.
+		if relayInfo.IsStream != clientStream && !c.Writer.Written() {
+			relayInfo.IsStream = clientStream
+			helper.ResetEventStreamHeaders(c)
+		}
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
