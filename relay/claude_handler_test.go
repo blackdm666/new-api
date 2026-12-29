@@ -429,3 +429,27 @@ func TestClaudeHelperThinkingCompatRetrySettlesOnce(t *testing.T) {
 	require.Len(t, logs, 1, "one consume log for the retried request")
 	assert.Equal(t, reservation, logs[0].Quota)
 }
+
+// A rejected attempt says nothing about how the client is answered, even when
+// the upstream labels its error as an event stream.
+func TestClaudeCompatRetryKeepsNonStreamAfterEventStreamError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service.InitHttpClient()
+	claudeAdaptiveSupportCache.Purge()
+	t.Cleanup(claudeAdaptiveSupportCache.Purge)
+
+	rejected := claudeRequiredReply
+	rejected.contentType = "text/event-stream"
+	upstreamURL, received := startClaudeUpstream(t, []claudeUpstreamReply{rejected, claudeMessageReply})
+	c, _, info, request := newClaudeThinkingCompatRelay(t, upstreamURL, constant.ChannelTypeAnthropic, dto.ChannelOtherSettings{}, claudeThinkingCompatOpusName, false)
+	adaptor := GetAdaptor(info.ApiType)
+	adaptor.Init(info)
+
+	response, closeBodies, apiErr := sendClaudeRequest(c, info, adaptor, request)
+	defer closeBodies()
+	require.Nil(t, apiErr)
+	require.NoError(t, response.Body.Close())
+
+	require.Len(t, received(), 2)
+	assert.False(t, info.IsStream)
+}

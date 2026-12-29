@@ -184,7 +184,7 @@ func requestContextDone(c *gin.Context) bool {
 
 func SetEventStreamHeaders(c *gin.Context) {
 	// 检查是否已经设置过头部
-	if _, exists := c.Get("event_stream_headers_set"); exists {
+	if c.GetBool("event_stream_headers_set") {
 		return
 	}
 
@@ -197,6 +197,18 @@ func SetEventStreamHeaders(c *gin.Context) {
 	c.Writer.Header().Set("Transfer-Encoding", "chunked")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
+}
+
+// ResetEventStreamHeaders undoes SetEventStreamHeaders for a response that has
+// not started, so the request can still be answered with plain JSON.
+func ResetEventStreamHeaders(c *gin.Context) {
+	if !c.GetBool("event_stream_headers_set") {
+		return
+	}
+	c.Set("event_stream_headers_set", false)
+	for _, name := range []string{"Content-Type", "Cache-Control", "Connection", "Transfer-Encoding", "X-Accel-Buffering"} {
+		c.Writer.Header().Del(name)
+	}
 }
 
 func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
