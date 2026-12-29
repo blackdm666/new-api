@@ -101,7 +101,7 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
         if (key === 'AutomaticRetryStatusCodes') {
           return value !== parseHttpStatusCodeRules(previous).normalized
         }
-        return value !== previous
+        return value !== (previous ?? '')
       })
     )
     if (Object.keys(delta).length === 0) {

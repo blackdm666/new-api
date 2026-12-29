@@ -56,6 +56,10 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if operation_setting.ShouldRetryByStatusCode(code) {
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
 	}
+	// Local errors can quote client input, so only upstream text is matched.
+	if RelayErrorSource(err) == "upstream" && operation_setting.ShouldRetryByKeyword(err.Error()) {
+		return PolicyDecision{Action: "retry", Reason: "retry_keyword_matched", Source: "global"}
+	}
 	return PolicyDecision{Action: "stop", Reason: "status_not_retryable", Source: "global"}
 }
 

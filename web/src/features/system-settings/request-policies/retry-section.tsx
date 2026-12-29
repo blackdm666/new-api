@@ -28,6 +28,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 import { SettingsCard } from '../components/settings-card'
 import { safeNumberFieldProps } from '../utils/numeric-field'
@@ -75,6 +76,28 @@ export function RetrySection() {
               </FormControl>
               <FormDescription>
                 {t('2xx, 504 and 524 are always excluded.')}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name='AutomaticRetryKeywords'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Auto-retry keywords')}</FormLabel>
+              <FormControl>
+                <Textarea
+                  {...field}
+                  rows={4}
+                  placeholder={t('one keyword per line')}
+                />
+              </FormControl>
+              <FormDescription>
+                {t(
+                  'If an upstream error contains any of these keywords (case insensitive), the request is retried on another channel even when its status code is not listed above. Does not apply to async tasks.'
+                )}
               </FormDescription>
               <FormMessage />
             </FormItem>
