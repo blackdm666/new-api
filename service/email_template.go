@@ -25,6 +25,9 @@ func GetEmailTemplateForLang(key string, lang string) (subject string, body stri
 	if !ok {
 		return "", "", spec, false
 	}
+	// Customized templates are saved under zh-CN / zh-TW, while the web console
+	// saves zhCN / zhTW in the user setting.
+	lang = appI18n.ParseAcceptLanguage(lang)
 
 	common.OptionMapRWMutex.RLock()
 	savedSubject := common.OptionMap[constant.EmailTemplateSubjectLangKey(key, lang)]

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	appI18n "github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
@@ -960,7 +961,7 @@ func marketingActionPath(scene string) string {
 }
 
 func marketingActionLabel(language string) string {
-	if normalizeMarketingLanguage(language) == "zh-CN" || normalizeMarketingLanguage(language) == "zh-TW" {
+	if isChineseMarketingLanguage(language) {
 		return "前往查看"
 	}
 	return "View now"
@@ -971,18 +972,14 @@ func marketingUserLanguage(rawSetting string) string {
 	return normalizeMarketingLanguage(user.GetSetting().Language)
 }
 
+// normalizeMarketingLanguage maps a language to the locale that keys marketing
+// content. The web console saves its own codes (zhCN, zhTW) in the user
+// setting; a recipient without a language gets Simplified Chinese.
 func normalizeMarketingLanguage(language string) string {
-	language = strings.TrimSpace(language)
-	if strings.EqualFold(language, "zh") || strings.EqualFold(language, "zh-CN") {
-		return "zh-CN"
+	if locale := appI18n.ParseAcceptLanguage(language); locale != "" {
+		return locale
 	}
-	if strings.EqualFold(language, "zh-TW") {
-		return "zh-TW"
-	}
-	if language == "" {
-		return "zh-CN"
-	}
-	return language
+	return appI18n.LangZhCN
 }
 
 func newMarketingToken() (string, error) {
