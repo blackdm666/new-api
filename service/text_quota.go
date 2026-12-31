@@ -535,6 +535,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 
 	}
+	if relayInfo.ClientLeftUsage != nil {
+		other.SetAdmin("client_left_usage", clientLeftUsageForLog(ctx, relayInfo))
+	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
 

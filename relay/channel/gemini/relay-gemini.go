@@ -410,7 +410,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var hasOutput bool
 	responseText := strings.Builder{}
 
-	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+	onFrame := func(data string, sr *helper.StreamResult) {
 		if strings.Contains(data, "fileData") || strings.Contains(data, "file_data") {
 			data = string(inlineGeminiFileDataImages(c, info, []byte(data)))
 		}
@@ -465,7 +465,10 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			streamErr = errors.New("Gemini stream callback stopped")
 			sr.Stop(streamErr)
 		}
-	})
+	}
+	if !recordClientLeftUsage(c, info, resp.Body) {
+		helper.StreamScannerHandler(c, resp, info, onFrame)
+	}
 	info.StreamStatus.RequireTerminal()
 	settleGeminiImageCount(info, billableImageCount)
 
