@@ -202,7 +202,7 @@ func TestSystemEmailsUseChineseSiteForChineseRecipients(t *testing.T) {
 		_, body := BuildSystemAlertEmail(lang, data)
 		return body
 	}
-	for _, lang := range []string{"zh-CN", "zh-TW", ""} {
+	for _, lang := range []string{"zh-CN", "zh-TW", "", "zhCN", "zhTW"} {
 		body := alert(lang)
 		assert.Contains(t, body, `href="https://88api.net/wallet"`, lang)
 		assert.NotContains(t, body, "https://88api.ai/", lang)

@@ -184,6 +184,9 @@ func TestAffiliateCommissionResultEmailBlanksRetiredTemplateVariables(t *testing
 		TradeNo: "ORDER-SECRET-CUSTOM", TopUpAmountCents: 10000, CommissionCents: 500,
 		Status: model.AffiliateCommissionStatusApproved, ApprovedTime: 1792000000,
 	}
-	_, _, body := buildAffiliateCommissionResultEmail(record, "carol", "zh-CN")
-	require.Equal(t, "order=[] topup=[] invitee=[ca***]", body)
+	// zhCN is the code the web console saves for a zh-CN customer.
+	for _, lang := range []string{"zh-CN", "zhCN"} {
+		_, _, body := buildAffiliateCommissionResultEmail(record, "carol", lang)
+		assert.Equal(t, "order=[] topup=[] invitee=[ca***]", body, lang)
+	}
 }

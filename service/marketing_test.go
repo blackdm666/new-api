@@ -281,6 +281,36 @@ func TestPreviewMarketingEmailUsesAnnouncementLayoutAndLink(t *testing.T) {
 	assert.Contains(t, body, "新公告预览")
 }
 
+// The web console saves zhCN / zhTW in the user setting. Those recipients get
+// the zh-CN / zh-TW content, the Chinese button and the Chinese site; a stray
+// zhTW key next to zh-TW in the campaign content is ignored.
+func TestPreviewMarketingEmailAcceptsConsoleLanguageCodes(t *testing.T) {
+	setMarketingSites(t, "https://88api.ai", "https://88api.net")
+	content, err := common.Marshal(map[string]model.MarketingLocalizedContent{
+		"zh-CN": {Subject: "新年快乐", Body: "简体正文"},
+		"zh-TW": {Subject: "新年快樂", Body: "繁體正文"},
+		"zhTW":  {Subject: "stray", Body: "stray"},
+		"en":    {Subject: "Happy New Year", Body: "English body"},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ language, subject, button, link string }{
+		{"zhCN", "新年快乐", "前往查看", "https://88api.net/wallet"},
+		{"zh_cn", "新年快乐", "前往查看", "https://88api.net/wallet"},
+		{"", "新年快乐", "前往查看", "https://88api.net/wallet"},
+		{"zhTW", "新年快樂", "前往查看", "https://88api.net/wallet"},
+		{"zh_TW", "新年快樂", "前往查看", "https://88api.net/wallet"},
+		{"en", "Happy New Year", "View now", "https://88api.ai/wallet"},
+		{"ru", "新年快乐", "View now", "https://88api.ai/wallet"},
+	} {
+		subject, body, err := PreviewMarketingEmail(string(content), tc.language, model.MarketingSceneCustom)
+		require.NoError(t, err, tc.language)
+		assert.Equal(t, tc.subject, subject, tc.language)
+		assert.Contains(t, body, ">"+tc.button+"</a>", tc.language)
+		assert.Contains(t, body, `href="`+tc.link+`"`, tc.language)
+	}
+}
+
 func setMarketingSites(t *testing.T, server, chinese string) {
 	t.Helper()
 	oldServer, oldChinese := system_setting.ServerAddress, system_setting.MarketingChineseSiteAddress
@@ -318,6 +348,7 @@ func TestMarketingClickTargetFollowsRecipientLanguage(t *testing.T) {
 	require.NoError(t, model.CreateMarketingCampaign(campaign))
 	for i, tc := range []struct{ language, want string }{
 		{"zh-CN", "https://88api.net/wallet"},
+		{"zhCN", "https://88api.net/wallet"},
 		{"en", "https://88api.ai/wallet"},
 	} {
 		token := fmt.Sprintf("click-site-token-%d", i)
