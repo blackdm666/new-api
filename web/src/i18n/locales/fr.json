@@ -1,6 +1,7 @@
 {
   "translation": {
     "360": "360",
+    "Modified, value not recorded": "Modifié, valeur non enregistrée",
     "1000": "1000",
     "10000": "10000",
     "{{count}} outside this view": "{{count}} hors de cette vue",
@@ -1299,6 +1300,7 @@
     "Channel affinity reuses the last successful channel based on keys extracted from the request context or JSON body.": "L'affinité de canal réutilise le dernier canal ayant réussi, en se basant sur les clés extraites du contexte de la requête ou du corps JSON.",
     "Channel Affinity: Upstream Cache Hit": "Affinité de canal : hit de cache en amont",
     "Channel availability and group access are derived from enabled channels. Importing metadata does not create a callable channel.": "La disponibilité et l’accès des groupes dépendent des canaux activés. Importer des métadonnées ne crée pas de canal utilisable.",
+    "Channel changes": "Modifications du canal",
     "Choose a time range of up to {{days}} days. The other filters on this page also apply.": "Choisissez une plage d'au plus {{days}} jours. Les autres filtres de la page s'appliquent aussi.",
     "Channel configuration": "Configuration du canal",
     "Channel consistency repaired: {{success}} succeeded, {{fails}} failed": "Cohérence des canaux réparée : {{success}} réussie(s), {{fails}} échouée(s)",
@@ -5421,6 +5423,7 @@
     "Renamed successfully": "Renommé avec succès",
     "Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.": "Renommer les métadonnées ne renomme pas les modèles des canaux et ne déplace pas les tarifs, qui restent liés au nom d’origine.",
     "Reorder channel {{id}}": "Réordonner le canal {{id}}",
+    "Reordered the priority of {{count}} channels": "Priorité de {{count}} canaux réorganisée",
     "Repair": "Réparer",
     "Repair Channel Consistency": "Réparer la cohérence des canaux",
     "Repair channel consistency?": "Réparer la cohérence des canaux ?",
@@ -6992,6 +6995,7 @@
     "Update balance for:": "Mise à jour du solde pour :",
     "Update Channel": "Mettre à jour le canal",
     "Update channel configuration and click save when you're done.": "Mettez à jour la configuration du canal et cliquez sur Enregistrer lorsque vous avez terminé.",
+    "Update channel “{{name}}”": "Modifier le canal « {{name}} »",
     "Update check timed out. Try again.": "La vérification a expiré. Réessayez.",
     "Update completed": "Mise à jour terminée",
     "Update configuration": "Mettre à jour la configuration",

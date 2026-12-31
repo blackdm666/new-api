@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -35,6 +36,17 @@ func ReorderChannelPriority(c *gin.Context) {
 	}
 	if !move.Preview && len(order.Changes) > 0 {
 		model.InitChannelCache()
+	}
+	if move.Preview {
+		markAuditLogged(c) // a preview changes nothing
+	} else {
+		// 88api: the drag handle can renumber several channels at once.
+		moved := make([]string, 0, len(order.Changes))
+		for _, change := range order.Changes {
+			before, after := model.Channel{Priority: change.Previous}, model.Channel{Priority: change.Priority}
+			moved = append(moved, fmt.Sprintf("#%d: %d → %d", change.ID, before.GetPriority(), after.GetPriority()))
+		}
+		recordManageAudit(c, "channel.priority_reorder", map[string]any{"count": len(moved), "channels": moved})
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": order})
 }

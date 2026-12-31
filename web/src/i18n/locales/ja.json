@@ -1,6 +1,7 @@
 {
   "translation": {
     "360": "360",
+    "Modified, value not recorded": "変更済み（値は記録されません）",
     "1000": "1000",
     "10000": "10000",
     "{{count}} outside this view": "うち {{count}} 件は表示範囲外",
@@ -1299,6 +1300,7 @@
     "Channel affinity reuses the last successful channel based on keys extracted from the request context or JSON body.": "チャネルアフィニティは、リクエストコンテキストまたは JSON Body から抽出したキーに基づいて、前回成功したチャネルを優先的に再利用します。",
     "Channel Affinity: Upstream Cache Hit": "チャネルアフィニティ：上流キャッシュヒット",
     "Channel availability and group access are derived from enabled channels. Importing metadata does not create a callable channel.": "チャネルの可用性とグループ権限は有効なチャネルから取得します。メタデータのインポートで利用可能なチャネルは作成されません。",
+    "Channel changes": "チャネルの変更内容",
     "Choose a time range of up to {{days}} days. The other filters on this page also apply.": "最長 {{days}} 日の期間を選んでください。このページのほかのフィルターもそのまま適用されます。",
     "Channel configuration": "チャネル設定",
     "Channel consistency repaired: {{success}} succeeded, {{fails}} failed": "チャネル整合性を修復しました：成功 {{success}} 件、失敗 {{fails}} 件",
@@ -5421,6 +5423,7 @@
     "Renamed successfully": "名前が正常に変更されました",
     "Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.": "メタデータの名前を変更しても、チャネルのモデル名や料金は移行されません。既存の料金は元のモデル名に紐付きます。",
     "Reorder channel {{id}}": "チャンネル {{id}} の優先度を変更",
+    "Reordered the priority of {{count}} channels": "{{count}} 件のチャネルの優先度を並べ替えました",
     "Repair": "修復",
     "Repair Channel Consistency": "チャネル整合性を修復",
     "Repair channel consistency?": "チャネル整合性を修復しますか？",
@@ -6992,6 +6995,7 @@
     "Update balance for:": "残高を更新:",
     "Update Channel": "チャネルを更新",
     "Update channel configuration and click save when you're done.": "チャネル設定を更新し、完了したら保存をクリックしてください。",
+    "Update channel “{{name}}”": "チャネル「{{name}}」を更新",
     "Update check timed out. Try again.": "更新の確認がタイムアウトしました。再試行してください。",
     "Update completed": "更新が完了しました",
     "Update configuration": "設定を更新",

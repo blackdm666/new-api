@@ -68,6 +68,9 @@ export function AuditLogDetailsDialog(props: { entry: AuditLog }) {
     props.entry.user_agent ||
     identifiers.length
   )
+  let operationLabel = t('Token operation details')
+  if (detail.quotaOperation) operationLabel = t('Quota adjustment details')
+  else if (detail.channelOperation) operationLabel = t('Channel changes')
   return (
     <Dialog
       open={open}
@@ -107,14 +110,8 @@ export function AuditLogDetailsDialog(props: { entry: AuditLog }) {
           )}
         </div>
       </div>
-      {detail.operation && (
-        <DetailSection
-          label={
-            detail.quotaOperation
-              ? t('Quota adjustment details')
-              : t('Token operation details')
-          }
-        >
+      {detail.operation && detail.operation.fields.length > 0 && (
+        <DetailSection label={operationLabel}>
           <AuditDetailFields fields={detail.operation.fields} />
         </DetailSection>
       )}
