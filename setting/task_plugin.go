@@ -140,15 +140,5 @@ func IsTaskPluginReferenceImageURLEnabled(key string) bool {
 const TaskReferenceMediaSignedChannelIDsKey = "TaskReferenceMediaSignedChannelIDs"
 
 func IsTaskReferenceMediaSignedChannel(channelID int) bool {
-	common.OptionMapRWMutex.RLock()
-	raw := ""
-	if common.OptionMap != nil {
-		raw = common.OptionMap[TaskReferenceMediaSignedChannelIDsKey]
-	}
-	common.OptionMapRWMutex.RUnlock()
-	var ids []int
-	if err := common.UnmarshalJsonStr(raw, &ids); err != nil {
-		return false
-	}
-	return slices.Contains(ids, channelID)
+	return optionListsChannel(TaskReferenceMediaSignedChannelIDsKey, channelID)
 }

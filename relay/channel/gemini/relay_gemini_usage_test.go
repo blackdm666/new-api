@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -18,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/tokenkit"
 	"github.com/gin-gonic/gin"
@@ -1327,6 +1330,97 @@ func TestGeminiStreamCutOffWithoutOutput(t *testing.T) {
 			if !tc.skipRetry {
 				assert.Empty(t, recorder.Body.String(), "nothing may reach the client before a retry")
 			}
+		})
+	}
+}
+
+// 88API: some upstreams hold the response headers until the whole answer is
+// ready. A client that gave up in the meantime used to make the gateway drop
+// the finished answer, usage included, and settle at zero without a trace.
+func TestGeminiStreamAfterClientLeft(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	gin.SetMode(gin.TestMode)
+	oldStreamingTimeout, oldReadLimit, oldOptionMap := constant.StreamingTimeout, clientLeftReadLimit, common.OptionMap
+	constant.StreamingTimeout = 300
+	common.OptionMap = map[string]string{setting.ClientLeftUsageChannelIDsKey: "[350]"}
+	t.Cleanup(func() {
+		constant.StreamingTimeout, clientLeftReadLimit, common.OptionMap = oldStreamingTimeout, oldReadLimit, oldOptionMap
+	})
+
+	toolCall := `data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"write","args":{"content":"` +
+		strings.Repeat("x", 1<<20) + `"}}}]}}],"usageMetadata":{"promptTokenCount":170000,"totalTokenCount":170000}}` + "\n\n"
+	finish := `data: {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"CONTINUATION"}],` +
+		`"usageMetadata":{"promptTokenCount":170000,"cachedContentTokenCount":40000,"candidatesTokenCount":60000,"thoughtsTokenCount":5536,"totalTokenCount":235536}}` + "\n\n"
+	for _, tc := range []struct {
+		name       string
+		channelID  int
+		clientLeft bool
+		body       string
+		neverEnds  bool
+		billed     int
+		recorded   *relaycommon.ClientLeftUsage
+		completion int
+	}{
+		{name: "listed channel", channelID: 350, clientLeft: true, body: toolCall + finish, recorded: &relaycommon.ClientLeftUsage{}, completion: 65536},
+		{name: "listed channel without usage", channelID: 350, clientLeft: true, recorded: &relaycommon.ClientLeftUsage{}},
+		{name: "listed channel that never finishes", channelID: 350, clientLeft: true, body: finish, neverEnds: true,
+			recorded: &relaycommon.ClientLeftUsage{ReadLimitReached: true}, completion: 65536},
+		{name: "other channel", channelID: 9, clientLeft: true, body: toolCall + finish},
+		{name: "client still connected", channelID: 350, body: toolCall + finish, billed: 65536},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.clientLeft {
+				cancel()
+			}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil).WithContext(ctx)
+			info := &relaycommon.RelayInfo{
+				OriginModelName:   "gemini-4-neon",
+				RelayFormat:       types.RelayFormatClaude,
+				IsStream:          true,
+				DisablePing:       true,
+				ChannelMeta:       &relaycommon.ChannelMeta{ChannelId: tc.channelID, UpstreamModelName: "gemini-4-neon"},
+				ClaudeConvertInfo: &relaycommon.ClaudeConvertInfo{LastMessagesType: relaycommon.LastMessageTypeNone},
+			}
+			reader, writer := io.Pipe()
+			go func() {
+				_, _ = io.WriteString(writer, tc.body)
+				if !tc.neverEnds {
+					_ = writer.Close()
+				}
+			}()
+			clientLeftReadLimit = oldReadLimit
+			if tc.neverEnds {
+				clientLeftReadLimit = 50 * time.Millisecond
+			}
+
+			usage, apiErr := GeminiChatStreamHandler(c, info, &http.Response{Body: reader})
+			require.Nil(t, apiErr)
+			assert.Equal(t, tc.billed, usage.CompletionTokens)
+			if !tc.clientLeft {
+				assert.Nil(t, info.ClientLeftUsage)
+				return
+			}
+			assert.Zero(t, usage.PromptTokens)
+			assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+			assert.NotContains(t, recorder.Body.String(), "tool_use", "nothing is delivered to a client that left")
+			if tc.recorded == nil {
+				assert.Nil(t, info.ClientLeftUsage)
+				return
+			}
+			require.NotNil(t, info.ClientLeftUsage)
+			assert.Equal(t, tc.recorded.ReadLimitReached, info.ClientLeftUsage.ReadLimitReached)
+			if tc.completion == 0 {
+				assert.Nil(t, info.ClientLeftUsage.Usage)
+				return
+			}
+			require.NotNil(t, info.ClientLeftUsage.Usage)
+			assert.Equal(t, 170000, info.ClientLeftUsage.Usage.PromptTokens)
+			assert.Equal(t, 40000, info.ClientLeftUsage.Usage.PromptTokensDetails.CachedTokens)
+			assert.Equal(t, tc.completion, info.ClientLeftUsage.Usage.CompletionTokens)
 		})
 	}
 }

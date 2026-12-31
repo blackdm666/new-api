@@ -965,6 +965,54 @@ func TestPostTextConsumeQuotaBillsOpenAI12hCacheWrites(t *testing.T) {
 	}
 }
 
+// 88API: usage read after the client left is quoted at the request's own price
+// for the admin log, and the user is not charged for it.
+func TestPostTextConsumeQuotaOnlyRecordsClientLeftUsage(t *testing.T) {
+	truncate(t)
+	const userID, channelID = 64, 64
+	seedUser(t, userID, 1_000_000)
+	seedChannel(t, channelID)
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	info := &relaycommon.RelayInfo{
+		UserId:                userID,
+		OriginModelName:       "gemini-4-neon",
+		UsingGroup:            "default",
+		StartTime:             time.Now(),
+		RelayFormat:           types.RelayFormatClaude,
+		ChannelMeta:           &relaycommon.ChannelMeta{ChannelId: channelID},
+		PriceData:             hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 0.4}},
+		TieredBillingSnapshot: makeSnapshot(`tier("base", p * 21 + c * 105 + cr * 1.05)`, 0.4, 0, 0),
+		ClientLeftUsage: &relaycommon.ClientLeftUsage{
+			Usage:  &dto.Usage{PromptTokens: 324564, CompletionTokens: 59559, TotalTokens: 384123},
+			ReadMs: 12,
+		},
+	}
+
+	PostTextConsumeQuota(ctx, info, &dto.Usage{}, nil)
+
+	var user model.User
+	require.NoError(t, model.DB.First(&user, userID).Error)
+	assert.Equal(t, 1_000_000, user.Quota)
+	assert.Zero(t, user.UsedQuota)
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Zero(t, log.Quota)
+	assert.Zero(t, log.PromptTokens)
+	var other struct {
+		AdminInfo struct {
+			ClientLeftUsage map[string]any `json:"client_left_usage"`
+		} `json:"admin_info"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+	// (324564 * 21 + 59559 * 105) / 1M * 500000 * 0.4
+	assert.Equal(t, map[string]any{
+		"read_ms": float64(12), "prompt_tokens": float64(324564), "completion_tokens": float64(59559),
+		"cache_tokens": float64(0), "unbilled_quota": float64(2613908),
+	}, other.AdminInfo.ClientLeftUsage)
+}
+
 func TestCalculateTextQuotaSummarySeparatesOpenRouterCacheReadFromPromptBilling(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
