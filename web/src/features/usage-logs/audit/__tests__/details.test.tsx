@@ -468,6 +468,54 @@ it('translates changed field names and shows unknown nested metadata as readable
   expect(dialog.querySelector('pre')).not.toBeInTheDocument()
 })
 
+it('lists every channel change with its old and new value', async () => {
+  const change = (changes: unknown[]) => ({
+    ...entry,
+    other: {
+      op: {
+        action: 'channel.update',
+        params: {
+          id: 342,
+          name: 'Gemini',
+          changed_fields: ['priority'],
+          changes,
+        },
+      },
+    },
+  })
+  const { dialog } = await openDetails(
+    change([
+      { field: 'priority', from: 5, to: 6 },
+      { field: 'auto_ban', from: true, to: false },
+      { field: 'models', added: ['a', 'b'], removed: ['c'] },
+      { field: 'key' },
+      { field: 'setting.proxy' },
+      { field: 'settings.allow_speed', from: false, to: true },
+    ])
+  )
+  const section = within(dialog)
+  expect(section.getByText('Channel changes')).toBeVisible()
+  expect(section.getByText('Update channel “Gemini” (ID: 342)')).toBeVisible()
+  expect(section.getByText('5 → 6')).toBeVisible()
+  expect(section.getByText('Yes → No')).toBeVisible()
+  expect(section.getByText(/\+ a, b\s+− c/, { selector: 'span' })).toBeVisible()
+  expect(section.getAllByText('Modified, value not recorded')).toHaveLength(2)
+  expect(section.getByText('Proxy Address')).toBeVisible()
+  expect(
+    section.getByText('Channel Extra Settings · allow_speed')
+  ).toBeVisible()
+  expect(dialog).not.toHaveTextContent('[object Object]')
+  cleanup()
+
+  // Saving without an edit is told apart from an old record that never
+  // stored its changes.
+  const unchanged = await openDetails(change([]))
+  expect(within(unchanged.dialog).getByText('No changes')).toBeVisible()
+  expect(
+    within(unchanged.dialog).queryByText('Channel changes')
+  ).not.toBeInTheDocument()
+})
+
 it.each([null, undefined, '', '{broken', [], 42])(
   'preserves request details when metadata is missing or invalid (%s)',
   async (other) => {

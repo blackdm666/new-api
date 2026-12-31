@@ -1453,27 +1453,14 @@ func UpdateChannel(c *gin.Context) {
 	if proxyChanged {
 		service.InvalidateProxyClient(originProxy)
 	}
-	// 记录变更的字段名（语言无关的字段标识），密钥仅记录"已更换"绝不记录内容。
-	changedFields := make([]string, 0)
-	if channel.Models != originChannel.Models {
-		changedFields = append(changedFields, "models")
-	}
-	if channel.Group != originChannel.Group {
-		changedFields = append(changedFields, "group")
-	}
-	if channel.Type != originChannel.Type {
-		changedFields = append(changedFields, "type")
-	}
-	if !equalStringPtr(channel.BaseURL, originChannel.BaseURL) {
-		changedFields = append(changedFields, "base_url")
-	}
-	if channel.Key != "" && channel.Key != originChannel.Key {
-		changedFields = append(changedFields, "key")
-	}
+	// 88api: record every edited field with its old and new value. Fields that
+	// can hold a credential are recorded by name only.
+	changes := service.DiffChannel(originChannel, &channel.Channel)
 	updateAudit := map[string]any{
 		"id":             channel.Id,
 		"name":           channel.Name,
-		"changed_fields": changedFields,
+		"changed_fields": service.ChannelChangeFields(changes),
+		"changes":        changes,
 	}
 	if baseURLFromPluginDefault {
 		updateAudit["base_url_source"] = "plugin_default"

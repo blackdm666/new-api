@@ -513,6 +513,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   // Channel
   'channel.create': 'Created channel {{name}} (type {{type}}, count {{count}})',
   'channel.update': 'Updated channel {{name}} (ID: {{id}})',
+  'channel.priority_reorder': 'Reordered the priority of {{count}} channels',
   'channel.status_update': 'Updated channel status (ID: {{id}})',
   'channel.status_update_batch':
     'Batch updated channel status ({{count}}/{{total}} changed)',

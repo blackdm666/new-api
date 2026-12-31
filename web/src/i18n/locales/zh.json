@@ -1,6 +1,7 @@
 {
   "translation": {
     "360": "360",
+    "Modified, value not recorded": "已修改，内容未记录",
     "1000": "1000",
     "10000": "10000",
     "{{count}} outside this view": "其中 {{count}} 个不在当前视图",
@@ -1300,6 +1301,7 @@
     "Channel affinity reuses the last successful channel based on keys extracted from the request context or JSON body.": "渠道亲和性会基于从请求上下文或 JSON Body 提取的 Key，优先复用上一次成功的渠道。",
     "Channel Affinity: Upstream Cache Hit": "渠道亲和性：上游缓存命中",
     "Channel availability and group access are derived from enabled channels. Importing metadata does not create a callable channel.": "渠道可用性和分组权限由已启用渠道决定。导入资料不会创建可调用的渠道。",
+    "Channel changes": "渠道改动",
     "Choose a time range of up to {{days}} days. The other filters on this page also apply.": "选择要导出的时间范围，最长 {{days}} 天。页面上的其他筛选条件同样生效。",
     "Channel configuration": "渠道配置",
     "Channel consistency repaired: {{success}} succeeded, {{fails}} failed": "渠道一致性修复完成：{{success}} 个成功，{{fails}} 个失败",
@@ -5423,6 +5425,7 @@
     "Renamed successfully": "重命名成功",
     "Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.": "修改元信息名称不会重命名渠道模型或迁移定价，已有价格仍归原模型名称。",
     "Reorder channel {{id}}": "调整渠道 {{id}} 的优先级",
+    "Reordered the priority of {{count}} channels": "拖动调整了 {{count}} 个渠道的优先级",
     "Repair": "修复",
     "Repair Channel Consistency": "修复渠道一致性",
     "Repair channel consistency?": "修复渠道一致性？",
@@ -6994,6 +6997,7 @@
     "Update balance for:": "更新余额：",
     "Update Channel": "更新渠道",
     "Update channel configuration and click save when you're done.": "更新渠道配置，完成后点击保存。",
+    "Update channel “{{name}}”": "更新渠道「{{name}}」",
     "Update check timed out. Try again.": "检查更新超时，请重试。",
     "Update completed": "更新完成",
     "Update configuration": "更新配置",

@@ -1,6 +1,7 @@
 {
   "translation": {
     "360": "360",
+    "Modified, value not recorded": "Modified, value not recorded",
     "1000": "1000",
     "10000": "10000",
     "{{count}} outside this view": "{{count}} outside this view",
@@ -1300,6 +1301,7 @@
     "Channel affinity reuses the last successful channel based on keys extracted from the request context or JSON body.": "Channel affinity reuses the last successful channel based on keys extracted from the request context or JSON body.",
     "Channel Affinity: Upstream Cache Hit": "Channel Affinity: Upstream Cache Hit",
     "Channel availability and group access are derived from enabled channels. Importing metadata does not create a callable channel.": "Channel availability and group access are derived from enabled channels. Importing metadata does not create a callable channel.",
+    "Channel changes": "Channel changes",
     "Choose a time range of up to {{days}} days. The other filters on this page also apply.": "Choose a time range of up to {{days}} days. The other filters on this page also apply.",
     "Channel configuration": "Channel configuration",
     "Channel consistency repaired: {{success}} succeeded, {{fails}} failed": "Channel consistency repaired: {{success}} succeeded, {{fails}} failed",
@@ -5423,6 +5425,7 @@
     "Renamed successfully": "Renamed successfully",
     "Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.": "Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.",
     "Reorder channel {{id}}": "Reorder channel {{id}}",
+    "Reordered the priority of {{count}} channels": "Reordered the priority of {{count}} channels",
     "Repair": "Repair",
     "Repair Channel Consistency": "Repair Channel Consistency",
     "Repair channel consistency?": "Repair channel consistency?",
@@ -6994,6 +6997,7 @@
     "Update balance for:": "Update balance for:",
     "Update Channel": "Update Channel",
     "Update channel configuration and click save when you're done.": "Update channel configuration and click save when you're done.",
+    "Update channel “{{name}}”": "Update channel “{{name}}”",
     "Update check timed out. Try again.": "Update check timed out. Try again.",
     "Update completed": "Update completed",
     "Update configuration": "Update configuration",

@@ -1161,6 +1161,7 @@ export const STATIC_I18N_KEYS = [
   "View other accounts' audit logs",
   'View audit records from user and admin roles. Root records are always excluded.',
   'Updated channel status (ID: {{id}})',
+  'Reordered the priority of {{count}} channels',
   'Batch updated channel status ({{count}}/{{total}} changed)',
 
   // Misc

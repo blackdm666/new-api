@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
+import { CHANNEL_TYPES } from '@/features/channels/constants'
 import { loginMethodLabel } from '@/features/security/components/login-session-utils'
 import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import dayjs from '@/lib/dayjs'
@@ -162,6 +163,50 @@ export function auditFieldLabel(key: string, t: TFunction): string {
       return t('Type')
     case 'base_url':
       return t('Base URL')
+    case 'priority':
+      return t('Priority')
+    case 'weight':
+      return t('Weight')
+    case 'auto_ban':
+      return t('Auto-disable channel')
+    case 'model_mapping':
+      return t('Model Mapping')
+    case 'status_code_mapping':
+      return t('Status Code Mapping')
+    case 'param_override':
+      return t('Parameter Override')
+    case 'header_override':
+      return t('Header Override')
+    case 'openai_organization':
+      return t('OpenAI Organization')
+    case 'test_model':
+      return t('Test Model')
+    case 'remark':
+      return t('Remark')
+    case 'channels':
+      return t('Channels')
+    case 'setting.proxy':
+      return t('Proxy Address')
+    case 'setting.system_prompt':
+      return t('System Prompt')
+    case 'setting.system_prompt_override':
+      return t('System Prompt Concatenation')
+    case 'setting.force_format':
+      return t('Force Format')
+    case 'setting.thinking_to_content':
+      return t('Thinking to Content')
+    case 'setting.pass_through_body_enabled':
+      return t('Pass Through Body')
+    case 'setting.http_protocol':
+      return t('HTTP Protocol')
+    case 'setting.force_upstream_stream':
+      return t('Force upstream streaming')
+    case 'setting.tls_insecure_skip_verify':
+      return t('Skip Upstream TLS Verification')
+    case 'setting.task_plugin_key':
+      return t('Task Plugin')
+    case 'settings.balance_query':
+      return t('Balance Query')
     case 'quota':
       return t('Quota')
     case 'admin_info':
@@ -195,7 +240,71 @@ export function auditFieldLabel(key: string, t: TFunction): string {
     case 'provider_id':
       return t('Provider ID')
     default:
+      // Other options of a channel's settings documents, such as
+      // "settings.allow_service_tier", are shown with their own name.
+      if (/^settings?\./.test(key)) {
+        return `${t('Channel Extra Settings')} · ${key.slice(key.indexOf('.') + 1)}`
+      }
       return key
+  }
+}
+
+function channelChangeValue(field: string, value: unknown, t: TFunction) {
+  if (value === undefined || value === null || value === '') return t('None')
+  if (typeof value === 'boolean') return value ? t('Yes') : t('No')
+  if (field === 'type' && typeof value === 'number') {
+    const name = CHANNEL_TYPES[value as keyof typeof CHANNEL_TYPES]
+    if (name) return t(name)
+  }
+  return String(value)
+}
+
+// Records written before the backend stored `changes` return null and keep the
+// generic rendering, because an empty changed_fields meant "not recorded" there.
+function buildChannelUpdateOperation(
+  action: string,
+  params: Record<string, unknown>,
+  t: TFunction
+) {
+  if (action !== 'channel.update' || !Array.isArray(params.changes)) return null
+  const name = typeof params.name === 'string' ? params.name : ''
+  const id =
+    typeof params.id === 'number' || typeof params.id === 'string'
+      ? String(params.id)
+      : ''
+  const headline = t('Update channel “{{name}}”', { name })
+  const fields: AuditDetailField[] = []
+  for (const change of params.changes) {
+    if (!isAuditDetailObject(change) || typeof change.field !== 'string') {
+      continue
+    }
+    let value = t('Modified, value not recorded')
+    if ('from' in change || 'to' in change) {
+      const [from, to] = [change.from, change.to].map((side) =>
+        channelChangeValue(change.field as string, side, t)
+      )
+      value = `${from} → ${to}`
+    } else {
+      const parts = [
+        Array.isArray(change.added) && `+ ${change.added.join(', ')}`,
+        Array.isArray(change.removed) && `− ${change.removed.join(', ')}`,
+      ].filter(Boolean)
+      if (parts.length) value = parts.join('\n')
+    }
+    fields.push({ label: auditFieldLabel(change.field, t), value })
+  }
+  return {
+    headline,
+    summary: id
+      ? t('{{operation}} (ID: {{id}})', { operation: headline, id })
+      : headline,
+    identifier: id ? t('(ID: {{id}})', { id }) : '',
+    description:
+      fields
+        .map((field) => `${field.label}: ${field.value}`)
+        .join(' · ')
+        .replaceAll('\n', ' ') || t('No changes'),
+    fields,
   }
 }
 
@@ -409,7 +518,8 @@ export function buildAuditDetails(
     entry.success,
     t
   )
-  const operation = tokenOperation ?? quotaOperation
+  const channelOperation = buildChannelUpdateOperation(action, params, t)
+  const operation = tokenOperation ?? quotaOperation ?? channelOperation
   const summaryParams: NonNullable<NonNullable<LogOtherData['op']>['params']> =
     {}
   for (const [key, value] of Object.entries(params)) {
@@ -620,6 +730,7 @@ export function buildAuditDetails(
     summary: operation?.summary ?? summary,
     tokenOperation,
     quotaOperation,
+    channelOperation,
     operation,
     actor,
     actorRole,

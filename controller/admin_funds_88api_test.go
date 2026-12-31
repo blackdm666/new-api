@@ -3,12 +3,16 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,9 +147,11 @@ func TestAdminAuditAlertClassificationAndEmail(t *testing.T) {
 		{"refused attempt", entry(common.RoleAdminUser, model.AuditCategoryOperation, "redemption.update", false, nil), "denied"},
 		{"routine channel toggle", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.status_update", true, nil), ""},
 		{"failed routine action", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.status_update", false, nil), ""},
-		{"channel routing edit", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changed_fields": []string{"models", "group"}}), ""},
-		{"channel key edit", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changed_fields": []string{"models", "key"}}), "operation"},
-		{"channel edit without tracked fields", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changed_fields": []string{}}), "operation"},
+		{"channel routing edit", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changes": []service.ChannelChange{{Field: "models", Added: []string{"a"}}, {Field: "group"}, {Field: "priority", From: 5, To: 6}, {Field: "weight", From: 0, To: 5}}}), ""},
+		{"channel saved without an edit", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changes": []service.ChannelChange{}}), ""},
+		{"channel models edited together with an override", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changes": []service.ChannelChange{{Field: "models", Added: []string{"a"}}, {Field: "param_override"}}}), "operation"},
+		{"channel edit without recorded changes", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.update", true, model.AuditFields{"changed_fields": []string{"models"}}), "operation"},
+		{"channel priority drag", entry(common.RoleAdminUser, model.AuditCategoryOperation, "channel.priority_reorder", true, nil), ""},
 		{"plain user save", entry(common.RoleAdminUser, model.AuditCategoryOperation, "user.update", true, model.AuditFields{"id": 7, "username": "u"}), ""},
 		{"user save behind a proof that changed nothing", entry(common.RoleAdminUser, model.AuditCategoryOperation, "user.update", true, model.AuditFields{"password_reset": false, "admin_permissions_updated": false}), ""},
 		{"user group change", entry(common.RoleAdminUser, model.AuditCategoryOperation, "user.update", true, model.AuditFields{"group_from": "default", "group_to": "vip"}), "operation"},
@@ -163,14 +169,140 @@ func TestAdminAuditAlertClassificationAndEmail(t *testing.T) {
 		})
 	}
 
-	audit := entry(common.RoleAdminUser, model.AuditCategoryOperation, "user.quota_add", true, model.AuditFields{
-		"target_user_id": 5211, "target_username": "<b>铁头</b>", "mode": "add", "unlisted_secret": "sk-should-not-appear",
-	})
-	subject, body := service.BuildAdminAuditAlertEmail(audit, "operation")
-	assert.Contains(t, subject, "ops-admin")
-	assert.Contains(t, subject, "增加用户余额")
-	assert.Contains(t, body, "5211")
-	assert.Contains(t, body, "203.0.113.9")
+	quotaPerUnit := func(amount float64) int { return int(amount * common.QuotaPerUnit) }
+	general := operation_setting.GetGeneralSetting()
+	previousDisplay := general.QuotaDisplayType
+	general.QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	t.Cleanup(func() { general.QuotaDisplayType = previousDisplay })
+	for _, test := range []struct {
+		name, action string
+		kind         string
+		params       model.AuditFields
+		subject      string
+		body         []string
+	}{
+		{"balance", "user.quota_add", "operation", model.AuditFields{"target_user_id": 3946, "target_username": "buyer@example.com", "mode": "add",
+			"requested_quota": quotaPerUnit(5000), "from": quotaPerUnit(9436.05), "to": quotaPerUnit(14436.05), "verification_method": "2fa"},
+			"ops-admin 给 buyer@example.com 加余额 ＄5,000（＄9,436.05 → ＄14,436.05）", []string{"原来", "现在", "buyer@example.com (3946)", "已用动态口令二次验证"}},
+		{"refused balance", "user.quota_add", "denied", model.AuditFields{"target_user_id": 3946, "requested_quota": quotaPerUnit(5000), "failure_reason": "permission_denied"},
+			"ops-admin 操作没有成功：给 用户 3946 加余额 ＄5,000（没有权限）", []string{"10 分钟内的其他失败不再单独通知"}},
+		{"group", "user.update", "operation", model.AuditFields{"id": 35834, "username": "tri", "target_user_id": 35834, "group_from": "default", "group_to": "300RPM"},
+			"ops-admin 把用户 tri (35834) 分组 default → 300RPM", nil},
+		{"inviter and password", "user.update", "operation", model.AuditFields{"id": 7, "username": "mg", "previous_inviter_id": 16662, "inviter_id": 0, "password_reset": true},
+			"ops-admin 修改用户 mg (7)：邀请人 用户 16662 → 无，密码已重置", nil},
+		{"disable", "user.manage", "operation", model.AuditFields{"id": 7, "username": "mg", "action": "disable"}, "ops-admin 停用用户 mg (7)", nil},
+		{"channel values", "channel.update", "operation", model.AuditFields{"id": 342, "name": "Gemini", "changes": []service.ChannelChange{
+			{Field: "priority", From: int64(5), To: int64(6)}, {Field: "auto_ban", From: true, To: false}}},
+			"ops-admin 把渠道「Gemini」(342) 优先级 5 → 6，自动禁用 开 → 关", nil},
+		{"channel secret and list", "channel.update", "operation", model.AuditFields{"id": 342, "name": "Gemini", "changes": []service.ChannelChange{
+			{Field: "key"}, {Field: "models", Added: []string{"a", "b"}, Removed: []string{"c"}}, {Field: "setting.proxy"}, {Field: "remark", From: "", To: "x"}}},
+			"ops-admin 修改渠道「Gemini」(342)：密钥已更换，模型增加 a、b；去掉 c，代理已修改 等 4 项", []string{"（空）"}},
+		{"key view", "channel.key_view", "operation", model.AuditFields{"id": 342, "name": "Gemini"}, "ops-admin 查看渠道密钥：渠道「Gemini」(342)", nil},
+		{"delete channel", "channel.delete", "operation", model.AuditFields{"id": 342, "name": "Gemini"}, "ops-admin 删除渠道「Gemini」(342)", nil},
+		{"commission transfer", "affiliate.transfer.review", "operation", model.AuditFields{"transfer_id": 9, "user_id": 14656, "amount_cents": int64(123456), "approved": true, "risk_score": 5},
+			"ops-admin 通过用户 14656 的佣金转余额 ¥1,234.56", []string{"自邀评分"}},
+		{"refused route", "generic", "denied", model.AuditFields{"method": "PUT", "route": "/api/channel/"}, "ops-admin 操作没有成功：修改渠道（没有权限或没有通过二次验证）", nil},
+		{"unknown action", "future.action", "operation", nil, "ops-admin 执行了还没有中文说明的操作 future.action（PUT /api/channel/）", nil},
+		{"new sign-in address", "login", "login", nil, "ops-admin 从新 IP 203.0.113.9 登录后台", []string{"近 30 天没有从这个 IP 登录过"}},
+	} {
+		t.Run("wording/"+test.name, func(t *testing.T) {
+			audit := entry(common.RoleAdminUser, model.AuditCategoryOperation, test.action, test.kind != "denied", test.params)
+			audit.Method, audit.Route, audit.Status = http.MethodPut, "/api/channel/", http.StatusForbidden
+			subject, body := service.BuildAdminAuditAlertEmail(audit, test.kind)
+			assert.Equal(t, test.subject, subject)
+			for _, part := range append(test.body, "203.0.113.9", "evt-1") {
+				assert.Contains(t, body, part)
+			}
+		})
+	}
+
+	subject, body := service.BuildAdminAuditAlertEmail(entry(common.RoleAdminUser, model.AuditCategoryOperation, "user.create", true, model.AuditFields{
+		"target_user_id": 5211, "username": "<b>铁头</b>\r\nBcc: x@example.com", "unlisted_secret": "sk-should-not-appear",
+	}), "operation")
+	assert.NotContains(t, subject, "\n")
 	assert.Contains(t, body, "&lt;b&gt;铁头&lt;/b&gt;")
+	assert.NotContains(t, body, "<b>铁头")
 	assert.NotContains(t, body, "sk-should-not-appear")
+}
+
+// An edit is recorded with every changed field, old and new, while anything
+// that can hold a credential is recorded by name only.
+func TestChannelUpdateAuditRecordsEveryChange(t *testing.T) {
+	setupTaskPluginBindChannelTest(t)
+	var last model.AuditLog
+	previousObserver := model.AuditLogObserver
+	model.AuditLogObserver = func(entry model.AuditLog) { last = entry }
+	t.Cleanup(func() { model.AuditLogObserver = previousObserver })
+	channel := model.Channel{Type: 1, Key: "sk-old-secret", Status: common.ChannelStatusEnabled, Name: "origin", Models: "a,b", Group: "default",
+		BaseURL: common.GetPointer("https://user:url-secret@old.example.com/v1?token=query-secret"), Priority: common.GetPointer(int64(5)), Weight: common.GetPointer(uint(0)), AutoBan: common.GetPointer(1),
+		ModelMapping: common.GetPointer(`{"a":"x"}`), Setting: common.GetPointer(`{"proxy":""}`), ParamOverride: common.GetPointer(`{"temperature": 1}`)}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	update := func(fields string) (string, []service.ChannelChange) {
+		t.Helper()
+		last = model.AuditLog{}
+		response := adminUserRequest(http.MethodPut, "/api/channel/", fmt.Sprintf(`{"id":%d,%s}`, channel.Id, fields), "", service.AuthIdentity{UserID: 1}, common.RoleRootUser, nil, UpdateChannel)
+		require.Contains(t, response.Body.String(), `"success":true`)
+		require.Equal(t, "channel.update", last.Action)
+		changes, ok := last.Other.Op.Params["changes"].([]service.ChannelChange)
+		require.True(t, ok)
+		var stored model.AuditLog
+		require.NoError(t, model.LOG_DB.Last(&stored).Error)
+		encoded, err := common.Marshal(stored.Other)
+		require.NoError(t, err)
+		return string(encoded), changes
+	}
+
+	stored, changes := update(`"priority":6`)
+	assert.Equal(t, []service.ChannelChange{{Field: "priority", From: int64(5), To: int64(6)}}, changes)
+	assert.Contains(t, stored, `"changes":[{"field":"priority","from":5,"to":6}]`)
+
+	_, changes = update(`"weight":3,"auto_ban":0,"name":"renamed"`)
+	assert.Equal(t, []service.ChannelChange{{Field: "name", From: "origin", To: "renamed"}, {Field: "weight", From: 0, To: 3}, {Field: "auto_ban", From: true, To: false}}, changes)
+
+	stored, changes = update(`"models":"b,c","model_mapping":"{\"a\":\"y\"}","key":"sk-new-secret","base_url":"https://new.example.com/v1","param_override":"{\"temperature\":0,\"metadata\":\"override-secret\"}","setting":"{\"proxy\":\"socks5://u:proxy-secret@h:1\",\"force_format\":true}"`)
+	assert.Equal(t, []service.ChannelChange{
+		{Field: "base_url", From: "https://old.example.com/v1", To: "https://new.example.com/v1"},
+		{Field: "key"},
+		{Field: "models", Added: []string{"c"}, Removed: []string{"a"}},
+		{Field: "model_mapping", Added: []string{"a → y"}, Removed: []string{"a → x"}},
+		{Field: "param_override"},
+		{Field: "setting.force_format", From: false, To: true},
+		{Field: "setting.proxy"},
+	}, changes)
+	assert.NotContains(t, stored, "secret")
+	_, body := service.BuildAdminAuditAlertEmail(last, "operation")
+	assert.NotContains(t, body, "secret")
+
+	// Saving the form again, re-indented and with explicit defaults, is no edit.
+	_, changes = update(`"priority":6,"models":"b,c","model_mapping":"{ \"a\": \"y\" }","param_override":"{\n  \"metadata\": \"override-secret\",\n  \"temperature\": 0\n}","setting":"{\"proxy\":\"socks5://u:proxy-secret@h:1\",\"force_format\":true,\"pass_through_body_enabled\":false}","settings":"{\"claude_thinking_compat_mode\":\"auto\",\"balance_query\":{\"mode\":\"disabled\",\"response\":{},\"refresh_minutes\":15,\"low_balance_threshold\":\"10\"}}"`)
+	assert.Empty(t, changes)
+
+	_, changes = update(`"settings":"{\"claude_thinking_compat_mode\":\"off\",\"balance_query\":{\"mode\":\"auto\",\"refresh_minutes\":15}}"`)
+	assert.Equal(t, []service.ChannelChange{{Field: "settings.balance_query"}, {Field: "settings.claude_thinking_compat_mode"}}, changes)
+
+	// Every editable column must be compared: a new Channel field has to be
+	// added to DiffChannel or to this list of values an edit does not own.
+	notEdited := []string{"id", "status", "created_time", "test_time", "response_time", "balance", "balance_updated_time", "balance_info", "used_quota", "channel_info", "settings", "setting"}
+	before, after := model.Channel{}, model.Channel{}
+	value := reflect.ValueOf(&after).Elem()
+	for i := range value.NumField() {
+		name, _, _ := strings.Cut(value.Type().Field(i).Tag.Get("json"), ",")
+		if name == "-" || slices.Contains(notEdited, name) {
+			continue
+		}
+		field := value.Field(i)
+		if field.Kind() == reflect.Pointer {
+			field.Set(reflect.New(field.Type().Elem()))
+			field = field.Elem()
+		}
+		switch {
+		case field.Kind() == reflect.String:
+			field.SetString(`{"changed":"1"}`)
+		case field.CanInt():
+			field.SetInt(1)
+		case field.CanUint():
+			field.SetUint(1)
+		}
+		assert.Contains(t, service.ChannelChangeFields(service.DiffChannel(&before, &after)), name)
+	}
 }
