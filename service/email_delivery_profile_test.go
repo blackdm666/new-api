@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -176,4 +177,55 @@ func TestUserNoticeDeliveryUsesSecuritySMTPAndRecordsAcceptance(t *testing.T) {
 	// Reprocessing an accepted outbox row must not contact SMTP again.
 	deliverSystemEmail(delivery)
 	assert.Empty(t, messages)
+}
+
+func TestEmailBatchSendsMarketingInParallelAfterBusinessMail(t *testing.T) {
+	deliveries := []*model.EmailDelivery{
+		{Id: 1, Category: "email_verification", Priority: model.EmailPriorityCritical},
+		{Id: 2, Category: "invoice_issued_user", Priority: model.EmailPriorityBusiness},
+	}
+	for id := 3; id < 3+marketingDeliveryWorkers*3; id++ {
+		deliveries = append(deliveries, &model.EmailDelivery{Id: id, Category: "marketing_custom", Priority: model.EmailPriorityMarketing})
+	}
+
+	var mu sync.Mutex
+	var order []int
+	running, peak := 0, 0
+	full := make(chan struct{})
+	deliverEmailBatch(deliveries, func(delivery *model.EmailDelivery) {
+		mu.Lock()
+		order = append(order, delivery.Id)
+		running++
+		peak = max(peak, running)
+		if running == marketingDeliveryWorkers {
+			select {
+			case <-full:
+			default:
+				close(full)
+			}
+		}
+		if delivery.Id <= 2 {
+			assert.Equal(t, 1, running, "business mail must be sent one at a time")
+		}
+		mu.Unlock()
+		if delivery.Id > 2 {
+			select {
+			case <-full:
+			case <-time.After(5 * time.Second):
+				t.Error("marketing mail was not sent in parallel")
+			}
+		}
+		mu.Lock()
+		running--
+		mu.Unlock()
+	})
+
+	require.Len(t, order, len(deliveries), "the batch must wait for every delivery")
+	assert.Equal(t, []int{1, 2}, order[:2])
+	assert.Equal(t, marketingDeliveryWorkers, peak)
+	seen := map[int]bool{}
+	for _, id := range order {
+		assert.False(t, seen[id], "delivery %d was sent twice", id)
+		seen[id] = true
+	}
 }

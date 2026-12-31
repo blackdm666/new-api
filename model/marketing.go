@@ -893,12 +893,15 @@ func CreateMarketingRecipient(recipient *MarketingRecipient) (bool, error) {
 	return result.RowsAffected == 1, result.Error
 }
 
+// ListPendingMarketingRecipients returns the next recipients to queue. Only
+// running campaigns count: the backlog of a paused automation sorts first and
+// would otherwise fill every page and starve the campaigns behind it.
 func ListPendingMarketingRecipients(limit int) ([]*MarketingRecipient, error) {
 	rows := []*MarketingRecipient{}
 	err := DB.Model(&MarketingRecipient{}).
 		Select("marketing_recipients.*").
 		Joins("JOIN marketing_campaigns ON marketing_campaigns.id = marketing_recipients.campaign_id").
-		Where("marketing_recipients.status = ?", MarketingRecipientStatusPending).
+		Where("marketing_recipients.status = ? AND marketing_campaigns.status = ?", MarketingRecipientStatusPending, MarketingCampaignStatusRunning).
 		Order(`CASE marketing_campaigns.scene
 			WHEN 'paid_low_balance' THEN 1
 			WHEN 'trial_low_balance' THEN 2
