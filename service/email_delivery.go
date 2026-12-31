@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,6 +16,9 @@ import (
 const (
 	emailDeliveryInterval = 30 * time.Second
 	emailDeliveryLease    = 10 * time.Minute
+	// One SMTP submission takes about 2.7 seconds, so sending one at a time caps
+	// a campaign near 20 messages a minute however high the limits are set.
+	marketingDeliveryWorkers = 6
 )
 
 func smtpProfileForCategory(category string) string {
@@ -112,9 +116,36 @@ func deliverDueSystemEmails() {
 		common.SysError("failed to list pending email deliveries: " + err.Error())
 		return
 	}
+	deliverEmailBatch(deliveries, deliverSystemEmail)
+}
+
+// deliverEmailBatch sends system and business mail one at a time and marketing
+// mail through a small worker pool. Deliveries arrive ordered by priority, so
+// marketing starts after everything else in the batch is done. Claims and the
+// daily, per-minute and per-account limits are atomic in the database.
+func deliverEmailBatch(deliveries []*model.EmailDelivery, deliver func(*model.EmailDelivery)) {
+	var workers sync.WaitGroup
+	slots := make(chan struct{}, marketingDeliveryWorkers)
 	for _, delivery := range deliveries {
-		deliverSystemEmail(delivery)
+		if !isMarketingEmailDelivery(delivery) {
+			deliver(delivery)
+			continue
+		}
+		slots <- struct{}{}
+		workers.Add(1)
+		gopool.Go(func() {
+			defer func() {
+				<-slots
+				workers.Done()
+			}()
+			deliver(delivery)
+		})
 	}
+	workers.Wait()
+}
+
+func isMarketingEmailDelivery(delivery *model.EmailDelivery) bool {
+	return delivery.Priority == model.EmailPriorityMarketing || strings.HasPrefix(delivery.Category, "marketing_")
 }
 
 func deliverSystemEmail(delivery *model.EmailDelivery) {
@@ -151,7 +182,7 @@ func deliverSystemEmail(delivery *model.EmailDelivery) {
 		// Do not trust a manually edited or legacy outbox profile.
 		delivery.SMTPProfile = common.SMTPProfileSecurity
 	}
-	if delivery.Priority == model.EmailPriorityMarketing || strings.HasPrefix(delivery.Category, "marketing_") {
+	if isMarketingEmailDelivery(delivery) {
 		err = SendMarketingEmailDelivery(delivery)
 		if err == nil {
 			return
@@ -166,7 +197,7 @@ func deliverSystemEmail(delivery *model.EmailDelivery) {
 		err = sendInvoiceEmailDelivery(delivery)
 	} else if delivery.Category == TopUpReceiptEmailCategory { // 88api topup receipt
 		result, err = sendTopUpReceiptEmailDelivery(delivery)
-	} else if delivery.Priority != model.EmailPriorityMarketing && !strings.HasPrefix(delivery.Category, "marketing_") {
+	} else if !isMarketingEmailDelivery(delivery) {
 		result, err = common.SendEmailWithProfileResult(delivery.SMTPProfile, delivery.Subject, delivery.Recipient, delivery.Body)
 	}
 	if err == nil {

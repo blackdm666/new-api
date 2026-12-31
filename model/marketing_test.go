@@ -108,6 +108,31 @@ func TestMarketingRecipientDedupeCooldownAndScenePriority(t *testing.T) {
 	assert.True(t, UserMarketingCooldownActive(42, old.Id, now-7*86400))
 }
 
+// A paused automation keeps its pending recipients. They sort ahead of custom
+// campaigns and used to fill the page, so the custom campaign never went out.
+func TestPendingMarketingRecipientsSkipCampaignsThatAreNotRunning(t *testing.T) {
+	truncateTables(t)
+	paused := &MarketingCampaign{Name: "inactive", Scene: MarketingSceneInactive, Status: MarketingCampaignStatusPaused, Automatic: true}
+	running := &MarketingCampaign{Name: "new year", Scene: MarketingSceneCustom, Status: MarketingCampaignStatusRunning}
+	require.NoError(t, DB.Create(paused).Error)
+	require.NoError(t, DB.Create(running).Error)
+	for id := 1; id <= 3; id++ {
+		require.NoError(t, DB.Create(&MarketingRecipient{CampaignId: paused.Id, UserId: id, DedupeKey: "paused:" + strconv.Itoa(id), ClickTokenHash: "paused-" + strconv.Itoa(id), Status: MarketingRecipientStatusPending}).Error)
+	}
+	require.NoError(t, DB.Create(&MarketingRecipient{CampaignId: running.Id, UserId: 9, DedupeKey: "running:9", ClickTokenHash: "running-9", Status: MarketingRecipientStatusPending}).Error)
+
+	rows, err := ListPendingMarketingRecipients(3)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, running.Id, rows[0].CampaignId)
+
+	require.NoError(t, DB.Model(paused).Update("status", MarketingCampaignStatusRunning).Error)
+	rows, err = ListPendingMarketingRecipients(10)
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	assert.Equal(t, paused.Id, rows[0].CampaignId)
+}
+
 func TestListMarketingRecipientsFiltersEngagementAndIncludesUsername(t *testing.T) {
 	truncateTables(t)
 	now := common.GetTimestamp()
